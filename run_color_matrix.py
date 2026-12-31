@@ -34,8 +34,10 @@ class StandaloneColorMatrixWindow(QMainWindow):
         if logo_path.is_file():
             self.setWindowIcon(QIcon(str(logo_path)))
 
-        # Load Dark Theme
-        qss_path = self.project_root / "resources" / "styles" / "dark_theme.qss"
+        # Load Light Bento Theme
+        qss_path = self.project_root / "resources" / "styles" / "light_theme.qss"
+        if not qss_path.is_file():
+            qss_path = self.project_root / "resources" / "styles" / "dark_theme.qss"
         if qss_path.is_file():
             self.setStyleSheet(qss_path.read_text(encoding="utf-8"))
 

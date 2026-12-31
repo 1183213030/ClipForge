@@ -1,17 +1,16 @@
 """
 Main Window for ClipForge Application.
 Integrates asset management, subtitle typography, video encoding settings,
-batch timeline planning, and async task monitoring in an Awwwards-inspired dark UI.
+batch timeline planning, and async task monitoring in a clean light Bento UI.
 """
 
-import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from typing import Optional
 
-from PySide6.QtCore import Qt, QSize, QTimer
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QIcon, QCloseEvent
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
@@ -21,7 +20,6 @@ from PySide6.QtWidgets import (
 
 from app.core.media_probe import probe_media
 from app.core.timeline_builder import TimelineBuilder
-from app.core.edit_project import EditProject, create_project
 from app.services.task_service import TaskService, TaskRecord, BatchStatistics, TaskState
 from app.ui.threads import BatchExportThread, DetectHardwareThread
 from app.ui.pages.workbench_page import WorkbenchPage
@@ -30,11 +28,17 @@ from app.ui.widgets.asset_card import AssetCardWidget
 from app.ui.widgets.subtitle_card import SubtitleCardWidget
 from app.ui.widgets.video_card import VideoCardWidget
 from app.ui.widgets.task_item_widget import TaskItemWidget
-from app.utils.path_utils import normalize_path, ensure_dir
-
+from app.ui.ui_helpers import tinted_icon, tinted_pixmap, apply_card_shadow
+from app.utils.path_utils import ensure_dir
 
 
 class MainWindow(QMainWindow):
+    _PAGE_TITLES = [
+        "批量混剪",
+        "精细编辑工作台",
+        "矩阵调色大师",
+    ]
+
     def __init__(self, project_root: Optional[Path] = None):
         super().__init__()
         if getattr(sys, "frozen", False):
@@ -53,6 +57,7 @@ class MainWindow(QMainWindow):
         self.export_thread: Optional[BatchExportThread] = None
         self._hw_detect_thread: Optional[DetectHardwareThread] = None
         self._user_changed_workers: bool = False
+        self._sidebar_collapsed: bool = False
         self.task_widgets: dict[str, TaskItemWidget] = {}
         self.latest_manifest_path: Optional[Path] = None
 
@@ -63,48 +68,65 @@ class MainWindow(QMainWindow):
 
     def _init_window(self):
         self.setWindowTitle("ClipForge 3.0 - 智能短视频工坊")
-        self.setMinimumSize(1120, 780)
-        self.resize(1220, 840)
+        self.setMinimumSize(1160, 780)
+        self.resize(1320, 860)
 
-        # Set Window Icon
         logo_path = self.icons_dir / "logo.png"
         if logo_path.is_file():
             self.setWindowIcon(QIcon(str(logo_path)))
 
     def _load_theme(self):
-        qss_path = self.project_root / "resources" / "styles" / "dark_theme.qss"
+        qss_path = self.project_root / "resources" / "styles" / "light_theme.qss"
+        if not qss_path.is_file():
+            qss_path = self.project_root / "resources" / "styles" / "dark_theme.qss"
         if qss_path.is_file():
             self.setStyleSheet(qss_path.read_text(encoding="utf-8"))
 
     def _init_ui(self):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
-        main_layout = QVBoxLayout(central_widget)
-        main_layout.setContentsMargins(14, 8, 14, 8)
-        main_layout.setSpacing(8)
 
-        # 1. Compact Header Toolbar (~46px)
-        main_layout.addLayout(self._create_header())
+        root_layout = QHBoxLayout(central_widget)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
-        # 2. Main Stacked Views (0: Batch Mix, 1: Workbench)
+        # 1. Left Collapsible Sidebar (Reference-inspired)
+        self.sidebar = self._create_sidebar()
+        root_layout.addWidget(self.sidebar)
+
+        # 2. Right Main Content Area
+        content_host = QWidget()
+        content_layout = QVBoxLayout(content_host)
+        content_layout.setContentsMargins(24, 18, 24, 18)
+        content_layout.setSpacing(14)
+
+        # Top Page Header (Large bold title + Right green ready indicator)
+        content_layout.addLayout(self._create_page_header())
+
+        # Stacked Pages
         self.stack = QStackedWidget()
 
-        # Page 0: Batch Mix Splitter (Left: Controls & Inputs, Right: Batch & Tasks)
+        # Page 0: Batch Mix Bento Workspace
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setHandleWidth(8)
+        splitter.setHandleWidth(14)
 
-        # Left Panel (Scrollable Configs)
+        # Left Column: Scrollable Config Cards
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         left_content = QWidget()
         left_layout = QVBoxLayout(left_content)
-        left_layout.setContentsMargins(0, 0, 8, 0)
-        left_layout.setSpacing(12)
+        left_layout.setContentsMargins(2, 2, 8, 8)
+        left_layout.setSpacing(14)
 
         self.asset_card = AssetCardWidget(self.icons_dir)
         self.subtitle_card = SubtitleCardWidget(self.icons_dir)
         self.video_card = VideoCardWidget(self.icons_dir)
+
+        apply_card_shadow(self.asset_card)
+        apply_card_shadow(self.subtitle_card)
+        apply_card_shadow(self.video_card)
 
         left_layout.addWidget(self.asset_card)
         left_layout.addWidget(self.subtitle_card)
@@ -112,18 +134,23 @@ class MainWindow(QMainWindow):
         left_layout.addStretch()
         left_scroll.setWidget(left_content)
 
-        # Right Panel (Batch Export Control & Task Monitor)
+        # Right Column: Hero Batch Control Card & Bento Task Monitor
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
-        right_layout.setContentsMargins(8, 0, 0, 0)
-        right_layout.setSpacing(12)
+        right_layout.setContentsMargins(4, 2, 2, 8)
+        right_layout.setSpacing(14)
 
-        right_layout.addWidget(self._create_batch_control_card())
-        right_layout.addWidget(self._create_monitor_card())
+        self.batch_control_card = self._create_batch_control_card()
+        self.monitor_card = self._create_monitor_card()
+        apply_card_shadow(self.batch_control_card)
+        apply_card_shadow(self.monitor_card)
+
+        right_layout.addWidget(self.batch_control_card)
+        right_layout.addWidget(self.monitor_card, stretch=1)
 
         splitter.addWidget(left_scroll)
         splitter.addWidget(right_panel)
-        splitter.setStretchFactor(0, 5)
+        splitter.setStretchFactor(0, 6)
         splitter.setStretchFactor(1, 5)
 
         self.stack.addWidget(splitter)
@@ -132,146 +159,295 @@ class MainWindow(QMainWindow):
         self.workbench_page = WorkbenchPage(self.project_root, self.icons_dir)
         self.stack.addWidget(self.workbench_page)
 
-        # Page 2: Color Matrix Studio (ClipForge 3.0)
+        # Page 2: Color Matrix Studio
         self.color_matrix_page = ColorMatrixPage(self.project_root, self.icons_dir)
         self.stack.addWidget(self.color_matrix_page)
 
-        main_layout.addWidget(self.stack, stretch=1)
+        content_layout.addWidget(self.stack, stretch=1)
+        root_layout.addWidget(content_host, stretch=1)
 
-    def _create_header(self) -> QHBoxLayout:
-        header = QHBoxLayout()
-        header.setContentsMargins(4, 2, 4, 2)
-        header.setSpacing(12)
+    def _create_sidebar(self) -> QFrame:
+        sidebar = QFrame()
+        sidebar.setObjectName("SidebarFrame")
+        sidebar.setFixedWidth(196)
 
-        # Compact Logo / Title
-        logo_lbl = QLabel()
-        logo_img = self.icons_dir / "logo.png"
-        if logo_img.is_file():
-            logo_lbl.setPixmap(QIcon(str(logo_img)).pixmap(QSize(22, 22)))
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(12, 16, 12, 16)
+        layout.setSpacing(6)
 
-        title_lbl = QLabel("ClipForge 3.0")
-        title_lbl.setStyleSheet("font-size: 15px; font-weight: 700; color: #ffffff;")
+        # Top row: Collapse button + Brand logo
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(2, 0, 2, 8)
+        top_row.setSpacing(8)
 
-        header.addWidget(logo_lbl)
-        header.addWidget(title_lbl)
+        self.btn_toggle_sidebar = QPushButton()
+        self.btn_toggle_sidebar.setProperty("class", "SidebarToggleBtn")
+        self.btn_toggle_sidebar.setFixedSize(34, 34)
+        self.btn_toggle_sidebar.setCursor(Qt.PointingHandCursor)
+        self.btn_toggle_sidebar.setToolTip("折叠 / 展开侧边栏")
+        self.btn_toggle_sidebar.setIcon(tinted_icon(self.icons_dir, "panel-left.svg", "#4B5563", 20))
+        self.btn_toggle_sidebar.setIconSize(QSize(18, 18))
+        self.btn_toggle_sidebar.clicked.connect(self._toggle_sidebar)
+        top_row.addWidget(self.btn_toggle_sidebar)
 
-        # Mode Nav Switcher
-        header.addSpacing(16)
-        self.btn_nav_batch = QPushButton("批量混剪")
-        self.btn_nav_batch.setProperty("class", "NavTabBtnActive")
+        self.lbl_brand = QLabel("ClipForge")
+        self.lbl_brand.setStyleSheet(
+            "font-size: 15px; font-weight: 800; color: #111827; letter-spacing: -0.3px;"
+        )
+        top_row.addWidget(self.lbl_brand)
+        top_row.addStretch()
+        layout.addLayout(top_row)
+
+        # Navigation Buttons
+        self.btn_nav_batch = QPushButton("  批量混剪")
+        self.btn_nav_batch.setProperty("class", "SidebarNavBtnActive")
         self.btn_nav_batch.setCursor(Qt.PointingHandCursor)
+        self.btn_nav_batch.setMinimumHeight(42)
+        self.btn_nav_batch.setIcon(tinted_icon(self.icons_dir, "layout-dashboard.svg", "#007AFF", 20))
+        self.btn_nav_batch.setIconSize(QSize(18, 18))
         self.btn_nav_batch.clicked.connect(lambda: self._switch_page(0))
 
-        self.btn_nav_workbench = QPushButton("精细编辑工作台")
-        self.btn_nav_workbench.setProperty("class", "NavTabBtn")
+        self.btn_nav_workbench = QPushButton("  编辑工作台")
+        self.btn_nav_workbench.setProperty("class", "SidebarNavBtn")
         self.btn_nav_workbench.setCursor(Qt.PointingHandCursor)
+        self.btn_nav_workbench.setMinimumHeight(42)
+        self.btn_nav_workbench.setIcon(tinted_icon(self.icons_dir, "scissors.svg", "#4B5563", 20))
+        self.btn_nav_workbench.setIconSize(QSize(18, 18))
         self.btn_nav_workbench.clicked.connect(lambda: self._switch_page(1))
 
-        self.btn_nav_color = QPushButton("矩阵调色大师")
-        self.btn_nav_color.setProperty("class", "NavTabBtn")
+        self.btn_nav_color = QPushButton("  矩阵调色")
+        self.btn_nav_color.setProperty("class", "SidebarNavBtn")
         self.btn_nav_color.setCursor(Qt.PointingHandCursor)
+        self.btn_nav_color.setMinimumHeight(42)
+        self.btn_nav_color.setIcon(tinted_icon(self.icons_dir, "palette.svg", "#4B5563", 20))
+        self.btn_nav_color.setIconSize(QSize(18, 18))
         self.btn_nav_color.clicked.connect(lambda: self._switch_page(2))
 
-        header.addWidget(self.btn_nav_batch)
-        header.addWidget(self.btn_nav_workbench)
-        header.addWidget(self.btn_nav_color)
+        layout.addWidget(self.btn_nav_batch)
+        layout.addWidget(self.btn_nav_workbench)
+        layout.addWidget(self.btn_nav_color)
+
+        layout.addStretch()
+
+        # Subtle Version Footer
+        self.lbl_version = QLabel("v3.0 · 本地引擎")
+        self.lbl_version.setStyleSheet("color: #6B7280; font-size: 11px; padding-left: 10px;")
+        layout.addWidget(self.lbl_version)
+
+        return sidebar
+
+    def _toggle_sidebar(self):
+        self._sidebar_collapsed = not self._sidebar_collapsed
+        if self._sidebar_collapsed:
+            self.sidebar.setFixedWidth(64)
+            self.lbl_brand.hide()
+            self.lbl_version.hide()
+            self.btn_nav_batch.setText("")
+            self.btn_nav_workbench.setText("")
+            self.btn_nav_color.setText("")
+            self.btn_nav_batch.setToolTip("批量混剪")
+            self.btn_nav_workbench.setToolTip("精细编辑工作台")
+            self.btn_nav_color.setToolTip("矩阵调色大师")
+        else:
+            self.sidebar.setFixedWidth(196)
+            self.lbl_brand.show()
+            self.lbl_version.show()
+            self.btn_nav_batch.setText("  批量混剪")
+            self.btn_nav_workbench.setText("  编辑工作台")
+            self.btn_nav_color.setText("  矩阵调色")
+
+    def _create_page_header(self) -> QHBoxLayout:
+        header = QHBoxLayout()
+        header.setContentsMargins(2, 0, 2, 2)
+        header.setSpacing(12)
+
+        self.lbl_page_title = QLabel(self._PAGE_TITLES[0])
+        self.lbl_page_title.setProperty("class", "PageTitle")
+        header.addWidget(self.lbl_page_title)
 
         header.addStretch()
+
         badge_offline = QLabel("纯本地运行 · 零云端依赖")
         badge_offline.setProperty("class", "BadgeSuccess")
         header.addWidget(badge_offline)
+
+        # Signature circular green status indicator (matching reference top-right)
+        status_dot = QLabel()
+        status_dot.setFixedSize(34, 34)
+        status_dot.setAlignment(Qt.AlignCenter)
+        status_dot.setToolTip("本地 FFmpeg 渲染引擎就绪")
+        status_dot.setPixmap(tinted_pixmap(self.icons_dir, "check.svg", "#065F46", 16))
+        status_dot.setStyleSheet(
+            "background-color: #86EFAC; border-radius: 17px; border: 1px solid #4ADE80;"
+        )
+        header.addWidget(status_dot)
         return header
 
     def _switch_page(self, index: int):
         self.stack.setCurrentIndex(index)
-        self.btn_nav_batch.setProperty("class", "NavTabBtnActive" if index == 0 else "NavTabBtn")
-        self.btn_nav_workbench.setProperty("class", "NavTabBtnActive" if index == 1 else "NavTabBtn")
-        self.btn_nav_color.setProperty("class", "NavTabBtnActive" if index == 2 else "NavTabBtn")
+        if 0 <= index < len(self._PAGE_TITLES):
+            self.lbl_page_title.setText(self._PAGE_TITLES[index])
 
-        for btn in (self.btn_nav_batch, self.btn_nav_workbench, self.btn_nav_color):
+        if index == 0 and hasattr(self, "subtitle_card"):
+            self.subtitle_card.reload_from_preferences()
+
+        nav_items = [
+            (self.btn_nav_batch, "layout-dashboard.svg"),
+            (self.btn_nav_workbench, "scissors.svg"),
+            (self.btn_nav_color, "palette.svg"),
+        ]
+        for idx, (btn, icon_name) in enumerate(nav_items):
+            is_active = (idx == index)
+            btn.setProperty("class", "SidebarNavBtnActive" if is_active else "SidebarNavBtn")
+            btn.setIcon(tinted_icon(self.icons_dir, icon_name, "#007AFF" if is_active else "#4B5563", 20))
             btn.style().unpolish(btn)
             btn.style().polish(btn)
-
 
     def _create_batch_control_card(self) -> QFrame:
         card = QFrame()
         card.setProperty("class", "CardFrame")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        outer = QHBoxLayout(card)
+        outer.setContentsMargins(20, 18, 22, 18)
+        outer.setSpacing(18)
+
+        # Left side: Status header + Export parameters
+        left_col = QVBoxLayout()
+        left_col.setSpacing(12)
+
+        hdr_row = QHBoxLayout()
+        hdr_row.setSpacing(8)
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(tinted_pixmap(self.icons_dir, "sliders.svg", "#007AFF", 17))
+        hdr_row.addWidget(icon_lbl)
 
         title = QLabel("批量导出控制")
         title.setProperty("class", "SectionTitle")
-        layout.addWidget(title)
+        hdr_row.addWidget(title)
 
-        # Settings Row
+        self.lbl_run_status = QLabel("未运行")
+        self.lbl_run_status.setProperty("class", "BadgePending")
+        hdr_row.addWidget(self.lbl_run_status)
+        hdr_row.addStretch()
+        left_col.addLayout(hdr_row)
+
+        # Row 1: Version count + Concurrency
         row1 = QHBoxLayout()
-        row1.addWidget(QLabel("单篇混剪版本:"))
+        row1.setSpacing(10)
+
+        lbl_cnt = QLabel("单篇混剪版本")
+        lbl_cnt.setProperty("class", "SubText")
+        row1.addWidget(lbl_cnt)
+
         self.spin_count = QSpinBox()
         self.spin_count.setRange(1, 50)
         self.spin_count.setValue(1)
-        self.spin_count.setFixedWidth(75)
+        self.spin_count.setAlignment(Qt.AlignCenter)
+        self.spin_count.setMinimumWidth(92)
         self.spin_count.setToolTip("单篇模式下生成的不同画面混剪版本数；多篇批量模式下可在左侧任务清单中为各小说独立定制")
         row1.addWidget(self.spin_count)
 
-        row1.addSpacing(12)
-        row1.addWidget(QLabel("并行并发数:"))
+        row1.addSpacing(8)
+        lbl_wk = QLabel("并行并发数")
+        lbl_wk.setProperty("class", "SubText")
+        row1.addWidget(lbl_wk)
+
         self.spin_workers = QSpinBox()
         max_cpu_workers = max(4, min(8, os.cpu_count() or 4))
         self.spin_workers.setRange(1, max_cpu_workers)
         self.spin_workers.setValue(2)
-        self.spin_workers.setFixedWidth(80)
+        self.spin_workers.setAlignment(Qt.AlignCenter)
+        self.spin_workers.setMinimumWidth(112)
         self.spin_workers.setSuffix(" 任务")
         self.spin_workers.setToolTip("设置同时并行渲染的任务数 (建议 2~4 任务，配合硬件加速可大幅缩短总耗时)")
         self.spin_workers.valueChanged.connect(self._on_workers_spin_changed)
         row1.addWidget(self.spin_workers)
+        row1.addStretch()
+        left_col.addLayout(row1)
 
-        row1.addSpacing(14)
-        row1.addWidget(QLabel("输出目录:"))
+        # Row 2: Output Directory
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        lbl_out = QLabel("输出目录")
+        lbl_out.setProperty("class", "SubText")
+        row2.addWidget(lbl_out)
+
         self.input_output_dir = QLineEdit(str(self.default_output_dir))
         self.input_output_dir.setReadOnly(True)
+        self.input_output_dir.setToolTip(str(self.default_output_dir))
         btn_browse_out = QPushButton("更改目录")
+        btn_browse_out.setCursor(Qt.PointingHandCursor)
+        btn_browse_out.setIcon(tinted_icon(self.icons_dir, "folder-open.svg", "#374151", 16))
+        btn_browse_out.setIconSize(QSize(14, 14))
         btn_browse_out.clicked.connect(self._browse_output_dir)
-        row1.addWidget(self.input_output_dir)
-        row1.addWidget(btn_browse_out)
-        layout.addLayout(row1)
 
-        # Actions Row
-        row_act = QHBoxLayout()
-        self.btn_start = QPushButton("开始批量混剪导出")
-        self.btn_start.setProperty("class", "PrimaryBtn")
-        self.btn_start.setMinimumHeight(36)
+        row2.addWidget(self.input_output_dir, stretch=1)
+        row2.addWidget(btn_browse_out)
+        left_col.addLayout(row2)
+
+        outer.addLayout(left_col, stretch=1)
+
+        # Right side: Signature Circular Royal-Blue Play Action + Cancel Button
+        action_col = QVBoxLayout()
+        action_col.setAlignment(Qt.AlignCenter)
+        action_col.setSpacing(8)
+
+        self.btn_start = QPushButton()
+        self.btn_start.setProperty("class", "HeroPlayBtn")
+        self.btn_start.setFixedSize(60, 60)
+        self.btn_start.setCursor(Qt.PointingHandCursor)
+        self.btn_start.setToolTip("开始批量混剪导出")
+        self.btn_start.setIcon(tinted_icon(self.icons_dir, "play.svg", "#FFFFFF", 26))
+        self.btn_start.setIconSize(QSize(24, 24))
         self.btn_start.clicked.connect(self._start_batch_export)
+        apply_card_shadow(self.btn_start, blur_radius=18, y_offset=6, alpha=70, color_hex="#007AFF")
+
+        self.lbl_start_hint = QLabel("开始导出")
+        self.lbl_start_hint.setAlignment(Qt.AlignCenter)
+        self.lbl_start_hint.setStyleSheet("color: #007AFF; font-size: 12px; font-weight: 700;")
 
         self.btn_cancel_all = QPushButton("全部取消")
         self.btn_cancel_all.setProperty("class", "DangerBtn")
-        self.btn_cancel_all.setMinimumHeight(36)
+        self.btn_cancel_all.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel_all.setFixedHeight(30)
         self.btn_cancel_all.setEnabled(False)
         self.btn_cancel_all.clicked.connect(self._cancel_all_tasks)
 
-        row_act.addWidget(self.btn_start, stretch=3)
-        row_act.addWidget(self.btn_cancel_all, stretch=1)
-        layout.addLayout(row_act)
+        action_col.addWidget(self.btn_start, alignment=Qt.AlignCenter)
+        action_col.addWidget(self.lbl_start_hint, alignment=Qt.AlignCenter)
+        action_col.addWidget(self.btn_cancel_all, alignment=Qt.AlignCenter)
 
+        outer.addLayout(action_col)
         return card
 
     def _create_monitor_card(self) -> QFrame:
         card = QFrame()
         card.setProperty("class", "CardFrame")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
 
-        # Header with Statistics
+        # Header Row
         top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(tinted_pixmap(self.icons_dir, "eye.svg", "#007AFF", 17))
+        top_row.addWidget(icon_lbl)
+
         title = QLabel("任务监视与实时进度")
         title.setProperty("class", "SectionTitle")
         top_row.addWidget(title)
         top_row.addStretch()
 
         self.btn_open_out_dir = QPushButton("打开输出目录")
+        self.btn_open_out_dir.setCursor(Qt.PointingHandCursor)
+        self.btn_open_out_dir.setIcon(tinted_icon(self.icons_dir, "external-link.svg", "#374151", 15))
+        self.btn_open_out_dir.setIconSize(QSize(13, 13))
         self.btn_open_out_dir.clicked.connect(self._open_output_dir)
+
         self.btn_view_manifest = QPushButton("查看导出清单")
+        self.btn_view_manifest.setCursor(Qt.PointingHandCursor)
+        self.btn_view_manifest.setIcon(tinted_icon(self.icons_dir, "file-text.svg", "#374151", 15))
+        self.btn_view_manifest.setIconSize(QSize(13, 13))
         self.btn_view_manifest.setEnabled(False)
         self.btn_view_manifest.clicked.connect(self._view_manifest)
 
@@ -279,37 +455,35 @@ class MainWindow(QMainWindow):
         top_row.addWidget(self.btn_view_manifest)
         layout.addLayout(top_row)
 
+        # Bento 4-KPI Metric Strip (matching reference numeric metric cards)
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(10)
+
+        self.lbl_stat_total, tile_total = self._make_metric_tile("总任务", "0", "#111827")
+        self.lbl_stat_running, tile_running = self._make_metric_tile("导出中", "0", "#007AFF")
+        self.lbl_stat_success, tile_success = self._make_metric_tile("成功", "0", "#10B981")
+        self.lbl_stat_failed, tile_failed = self._make_metric_tile("失败", "0", "#EF4444")
+
+        kpi_row.addWidget(tile_total, stretch=1)
+        kpi_row.addWidget(tile_running, stretch=1)
+        kpi_row.addWidget(tile_success, stretch=1)
+        kpi_row.addWidget(tile_failed, stretch=1)
+        layout.addLayout(kpi_row)
+
         # Overall Weighted Progress Bar
         self.overall_progress_bar = QProgressBar()
         self.overall_progress_bar.setRange(0, 100)
         self.overall_progress_bar.setValue(0)
+        self.overall_progress_bar.setFixedHeight(14)
         layout.addWidget(self.overall_progress_bar)
 
-        # Prewarm cache status banner (shown only during batch clip pre-standardization)
+        # Prewarm cache status banner
         self.lbl_prewarm_status = QLabel("")
         self.lbl_prewarm_status.setStyleSheet(
-            "color: #60a5fa; font-size: 12px; font-weight: 500; padding: 2px 0;"
+            "color: #007AFF; font-size: 12px; font-weight: 600; padding: 2px 0;"
         )
         self.lbl_prewarm_status.hide()
         layout.addWidget(self.lbl_prewarm_status)
-
-        # Status Badges
-        stats_row = QHBoxLayout()
-        self.lbl_stat_total = QLabel("总任务: 0")
-        self.lbl_stat_total.setProperty("class", "SubText")
-        self.lbl_stat_running = QLabel("导出中: 0")
-        self.lbl_stat_running.setStyleSheet("color: #60a5fa; font-weight: 600;")
-        self.lbl_stat_success = QLabel("成功: 0")
-        self.lbl_stat_success.setStyleSheet("color: #34d399; font-weight: 600;")
-        self.lbl_stat_failed = QLabel("失败: 0")
-        self.lbl_stat_failed.setStyleSheet("color: #f87171; font-weight: 600;")
-
-        stats_row.addWidget(self.lbl_stat_total)
-        stats_row.addWidget(self.lbl_stat_running)
-        stats_row.addWidget(self.lbl_stat_success)
-        stats_row.addWidget(self.lbl_stat_failed)
-        stats_row.addStretch()
-        layout.addLayout(stats_row)
 
         # Task Items Scroll Area
         self.task_scroll = QScrollArea()
@@ -318,14 +492,42 @@ class MainWindow(QMainWindow):
 
         self.task_container = QWidget()
         self.task_container_layout = QVBoxLayout(self.task_container)
-        self.task_container_layout.setContentsMargins(0, 0, 0, 0)
-        self.task_container_layout.setSpacing(6)
+        self.task_container_layout.setContentsMargins(0, 0, 2, 0)
+        self.task_container_layout.setSpacing(8)
+
+        self.lbl_empty_tasks = QLabel("暂无任务数据 · 配置左侧素材后点击右上角蓝色按钮开始导出")
+        self.lbl_empty_tasks.setAlignment(Qt.AlignCenter)
+        self.lbl_empty_tasks.setStyleSheet("color: #9CA3AF; font-size: 12.5px; padding: 36px 12px;")
+        self.task_container_layout.addWidget(self.lbl_empty_tasks)
         self.task_container_layout.addStretch()
 
         self.task_scroll.setWidget(self.task_container)
-        layout.addWidget(self.task_scroll)
+        layout.addWidget(self.task_scroll, stretch=1)
 
         return card
+
+    def _make_metric_tile(self, label: str, initial_val: str, accent_color: str) -> tuple[QLabel, QFrame]:
+        tile = QFrame()
+        tile.setProperty("class", "MetricTile")
+        tl = QVBoxLayout(tile)
+        tl.setContentsMargins(12, 10, 12, 10)
+        tl.setSpacing(2)
+
+        lbl_name = QLabel(label)
+        lbl_name.setProperty("class", "MetricLabel")
+
+        lbl_val = QLabel(initial_val)
+        lbl_val.setStyleSheet(f"font-size: 20px; font-weight: 700; color: {accent_color};")
+
+        tl.addWidget(lbl_name)
+        tl.addWidget(lbl_val)
+        return lbl_val, tile
+
+    def _set_run_badge(self, text: str, css_class: str):
+        self.lbl_run_status.setText(text)
+        self.lbl_run_status.setProperty("class", css_class)
+        self.lbl_run_status.style().unpolish(self.lbl_run_status)
+        self.lbl_run_status.style().polish(self.lbl_run_status)
 
     def _start_hw_detection(self):
         """Probes available GPU hardware encoder asynchronously on startup."""
@@ -348,6 +550,7 @@ class MainWindow(QMainWindow):
         d = QFileDialog.getExistingDirectory(self, "选择成品输出目录")
         if d:
             self.input_output_dir.setText(d)
+            self.input_output_dir.setToolTip(d)
 
     def _start_batch_export(self):
         # 1. Validation before export
@@ -424,8 +627,8 @@ class MainWindow(QMainWindow):
         for w in self.task_widgets.values():
             w.setParent(None)
         self.task_widgets.clear()
+        self.lbl_empty_tasks.hide()
 
-        # Build task item widgets in reverse stretch
         for t in all_new_tasks:
             w = TaskItemWidget(
                 task=t,
@@ -434,18 +637,18 @@ class MainWindow(QMainWindow):
                 on_retry=self._retry_single_task
             )
             self.task_widgets[t.task_id] = w
-            # Insert before final stretch
             self.task_container_layout.insertWidget(
                 self.task_container_layout.count() - 1, w
             )
 
         # 4. Lock inputs and start export thread
         self.btn_start.setEnabled(False)
+        self.lbl_start_hint.setText("导出中...")
         self.btn_cancel_all.setEnabled(True)
         self.spin_count.setEnabled(False)
         self.spin_workers.setEnabled(False)
+        self._set_run_badge("运行中", "BadgeRunning")
 
-        # Set user-configured concurrency level
         self.task_service.max_workers = self.spin_workers.value()
 
         self.export_thread = BatchExportThread(self.task_service)
@@ -476,19 +679,24 @@ class MainWindow(QMainWindow):
 
     def _on_batch_updated(self, stats: BatchStatistics):
         self.overall_progress_bar.setValue(int(stats.weighted_progress * 100))
-        self.lbl_stat_total.setText(f"总任务: {stats.total}")
-        self.lbl_stat_running.setText(f"导出中: {stats.running}")
-        self.lbl_stat_success.setText(f"成功: {stats.success}")
-        self.lbl_stat_failed.setText(f"失败: {stats.failed}")
+        self.lbl_stat_total.setText(str(stats.total))
+        self.lbl_stat_running.setText(str(stats.running))
+        self.lbl_stat_success.setText(str(stats.success))
+        self.lbl_stat_failed.setText(str(stats.failed))
 
     def _on_batch_finished(self, stats: BatchStatistics):
         self.lbl_prewarm_status.hide()
         self.btn_start.setEnabled(True)
+        self.lbl_start_hint.setText("开始导出")
         self.btn_cancel_all.setEnabled(False)
         self.spin_count.setEnabled(True)
         self.spin_workers.setEnabled(True)
 
-        # Generate manifest
+        if stats.failed == 0 and stats.cancelled == 0:
+            self._set_run_badge("已完成", "BadgeSuccess")
+        else:
+            self._set_run_badge("已结束", "BadgePending")
+
         out_dir = self.input_output_dir.text()
         self.latest_manifest_path = self.task_service.generate_manifest(out_dir)
         self.btn_view_manifest.setEnabled(True)
@@ -512,12 +720,13 @@ class MainWindow(QMainWindow):
     def _retry_single_task(self, task_id: str):
         ok = self.task_service.retry_task(task_id)
         if ok and (not self.export_thread or not self.export_thread.isRunning()):
-            # Re-launch export worker for pending tasks
             self.task_service.max_workers = self.spin_workers.value()
             self.btn_start.setEnabled(False)
+            self.lbl_start_hint.setText("导出中...")
             self.btn_cancel_all.setEnabled(True)
             self.spin_count.setEnabled(False)
             self.spin_workers.setEnabled(False)
+            self._set_run_badge("运行中", "BadgeRunning")
             self.export_thread = BatchExportThread(self.task_service)
             self.export_thread.sig_task_updated.connect(self._on_task_updated)
             self.export_thread.sig_batch_updated.connect(self._on_batch_updated)

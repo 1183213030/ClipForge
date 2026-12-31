@@ -22,6 +22,7 @@ from app.ui.widgets.segment_list_widget import SegmentListWidget
 from app.ui.widgets.subtitle_editor_widget import SubtitleEditorWidget
 from app.ui.widgets.timeline_track_widget import TimelineTrackWidget
 from app.ui.threads import ProjectReExportThread
+from app.ui.ui_helpers import tinted_icon, apply_card_shadow
 from app.utils.path_utils import normalize_path, ensure_dir
 
 
@@ -45,21 +46,28 @@ class WorkbenchPage(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(2, 2, 2, 4)
+        layout.setSpacing(12)
 
-        # 1. Compact Top Action Bar (~42px)
-        layout.addLayout(self._create_action_bar())
+        # 1. Compact Top Action Bar wrapped in a Bento Card
+        action_card = QFrame()
+        action_card.setProperty("class", "CardFrame")
+        action_card_layout = QHBoxLayout(action_card)
+        action_card_layout.setContentsMargins(16, 10, 16, 10)
+        action_card_layout.addLayout(self._create_action_bar())
+        apply_card_shadow(action_card)
+        layout.addWidget(action_card)
 
         # 2. Main 3-Column Splitter (Left: Segments, Mid: Player, Right: Subtitles)
         main_splitter = QSplitter(Qt.Horizontal)
-        main_splitter.setHandleWidth(6)
+        main_splitter.setHandleWidth(12)
 
         # Left Column: Video Segment List
         left_container = QFrame()
         left_container.setProperty("class", "CardFrame")
+        apply_card_shadow(left_container)
         left_layout = QVBoxLayout(left_container)
-        left_layout.setContentsMargins(10, 10, 10, 10)
+        left_layout.setContentsMargins(14, 14, 14, 14)
         self.segment_list = SegmentListWidget(self.icons_dir)
         self.segment_list.segment_selected.connect(self._on_segment_selected_for_preview)
         self.segment_list.project_modified.connect(self._on_project_modified)
@@ -69,8 +77,9 @@ class WorkbenchPage(QWidget):
         # Center Column: 9:16 Video Player
         center_container = QFrame()
         center_container.setProperty("class", "CardFrame")
+        apply_card_shadow(center_container)
         center_layout = QVBoxLayout(center_container)
-        center_layout.setContentsMargins(10, 10, 10, 10)
+        center_layout.setContentsMargins(14, 14, 14, 14)
         self.player_widget = VideoPlayerWidget(self.icons_dir)
         self.player_widget.position_changed.connect(self._on_player_position_changed)
         center_layout.addWidget(self.player_widget)
@@ -79,8 +88,9 @@ class WorkbenchPage(QWidget):
         # Right Column: Subtitle Table Editor
         right_container = QFrame()
         right_container.setProperty("class", "CardFrame")
+        apply_card_shadow(right_container)
         right_layout = QVBoxLayout(right_container)
-        right_layout.setContentsMargins(10, 10, 10, 10)
+        right_layout.setContentsMargins(14, 14, 14, 14)
         self.subtitle_editor = SubtitleEditorWidget(self.icons_dir)
         self.subtitle_editor.subtitle_clicked.connect(self._on_subtitle_clicked)
         self.subtitle_editor.project_modified.connect(self._on_project_modified)
@@ -95,12 +105,13 @@ class WorkbenchPage(QWidget):
         # 3. Bottom Timeline Overview
         bottom_frame = QFrame()
         bottom_frame.setProperty("class", "CardFrame")
+        apply_card_shadow(bottom_frame)
         bottom_layout = QVBoxLayout(bottom_frame)
-        bottom_layout.setContentsMargins(8, 6, 8, 6)
-        bottom_layout.setSpacing(4)
+        bottom_layout.setContentsMargins(14, 10, 14, 10)
+        bottom_layout.setSpacing(6)
 
         lbl_track_title = QLabel("时间轴概览 (点击/拖动跳转)")
-        lbl_track_title.setStyleSheet("color: #64748b; font-size: 11px; font-weight: 600;")
+        lbl_track_title.setStyleSheet("color: #6B7280; font-size: 11.5px; font-weight: 600;")
         bottom_layout.addWidget(lbl_track_title)
 
         self.timeline_widget = TimelineTrackWidget()
@@ -112,18 +123,7 @@ class WorkbenchPage(QWidget):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(True)
-        self.progress_bar.setFixedHeight(6)
-        self.progress_bar.setStyleSheet("""
-            QProgressBar {
-                border: none;
-                background-color: #1e222d;
-                border-radius: 3px;
-            }
-            QProgressBar::chunk {
-                background-color: #3b82f6;
-                border-radius: 3px;
-            }
-        """)
+        self.progress_bar.setFixedHeight(8)
         self.progress_bar.hide()
         bottom_layout.addWidget(self.progress_bar)
 
@@ -135,10 +135,10 @@ class WorkbenchPage(QWidget):
 
         # Project Name & Save Status
         self.lbl_proj_name = QLabel("未加载项目")
-        self.lbl_proj_name.setStyleSheet("font-weight: 700; color: #f8fafc; font-size: 14px;")
+        self.lbl_proj_name.setStyleSheet("font-weight: 700; color: #111827; font-size: 14px;")
 
         self.lbl_dirty_tag = QLabel("")
-        self.lbl_dirty_tag.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600;")
+        self.lbl_dirty_tag.setStyleSheet("color: #D97706; font-size: 11.5px; font-weight: 600;")
 
         bar.addWidget(self.lbl_proj_name)
         bar.addWidget(self.lbl_dirty_tag)
@@ -162,18 +162,18 @@ class WorkbenchPage(QWidget):
         # Re-export Button
         self.btn_reexport = QPushButton("确定性重新导出")
         self.btn_reexport.setProperty("class", "PrimaryBtn")
-        self.btn_reexport.setMinimumHeight(30)
-        self._set_btn_icon(self.btn_reexport, "download.svg", "导")
+        self.btn_reexport.setMinimumHeight(32)
+        self._set_btn_icon(self.btn_reexport, "download.svg", "导", color="#FFFFFF")
         self.btn_reexport.setToolTip("使用当前时间轴精确重导，完全跳过随机混剪")
         self.btn_reexport.clicked.connect(self._on_reexport)
         bar.addWidget(self.btn_reexport)
 
         return bar
 
-    def _set_btn_icon(self, btn: QPushButton, icon_file: str, fallback: str):
+    def _set_btn_icon(self, btn: QPushButton, icon_file: str, fallback: str, color: str = "#374151"):
         p = self.icons_dir / icon_file
         if p.is_file():
-            btn.setIcon(QIcon(str(p)))
+            btn.setIcon(tinted_icon(self.icons_dir, icon_file, color, 16))
             btn.setIconSize(QSize(15, 15))
         else:
             btn.setText(fallback)

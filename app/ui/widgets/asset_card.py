@@ -19,6 +19,7 @@ from app.core.media_scanner import ScanResult
 from app.core.novel_task import NovelTaskItem, NovelBatchMatcher
 from app.ui.threads import ScanFolderThread, ProbeAudioThread
 from app.ui.widgets.novel_batch_widget import NovelBatchWidget
+from app.ui.ui_helpers import tinted_pixmap
 
 
 class AssetCardWidget(QFrame):
@@ -47,17 +48,15 @@ class AssetCardWidget(QFrame):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
-        # Header with Mode Switcher
+        # Header with Segmented Pill Mode Switcher
         header_layout = QHBoxLayout()
-        header_layout.setSpacing(10)
+        header_layout.setSpacing(8)
 
         icon_lbl = QLabel()
-        film_icon = self.icons_dir / "film.svg"
-        if film_icon.is_file():
-            icon_lbl.setPixmap(QIcon(str(film_icon)).pixmap(QSize(18, 18)))
+        icon_lbl.setPixmap(tinted_pixmap(self.icons_dir, "film.svg", "#007AFF", 17))
         title_lbl = QLabel("素材导入与管理")
         title_lbl.setProperty("class", "SectionTitle")
 
@@ -65,21 +64,28 @@ class AssetCardWidget(QFrame):
         header_layout.addWidget(title_lbl)
         header_layout.addStretch()
 
-        # Mode Switcher Tabs
+        # Segmented Pill Container (matching reference "规则 / 全局 / 直连")
+        seg_frame = QFrame()
+        seg_frame.setProperty("class", "SegmentedContainer")
+        seg_layout = QHBoxLayout(seg_frame)
+        seg_layout.setContentsMargins(3, 3, 3, 3)
+        seg_layout.setSpacing(2)
+
         self.btn_mode_single = QPushButton("单篇混剪")
         self.btn_mode_single.setProperty("class", "NavTabBtnActive")
         self.btn_mode_single.setCursor(Qt.PointingHandCursor)
         self.btn_mode_single.setToolTip("针对单篇小说音频与字幕进行快速混剪或生成多版差异成片")
         self.btn_mode_single.clicked.connect(lambda: self.set_mode(False))
 
-        self.btn_mode_batch = QPushButton("多篇批量模式")
+        self.btn_mode_batch = QPushButton("多篇批量")
         self.btn_mode_batch.setProperty("class", "NavTabBtn")
         self.btn_mode_batch.setCursor(Qt.PointingHandCursor)
         self.btn_mode_batch.setToolTip("支持多本小说目录自动配对导入与任务清单管理")
         self.btn_mode_batch.clicked.connect(lambda: self.set_mode(True))
 
-        header_layout.addWidget(self.btn_mode_single)
-        header_layout.addWidget(self.btn_mode_batch)
+        seg_layout.addWidget(self.btn_mode_single)
+        seg_layout.addWidget(self.btn_mode_batch)
+        header_layout.addWidget(seg_frame)
         layout.addLayout(header_layout)
 
         # Novel Inputs Container (Stacked: 0=Single, 1=Batch)
@@ -87,6 +93,7 @@ class AssetCardWidget(QFrame):
 
         # Page 0: Single Novel Mode
         single_page = QWidget()
+        single_page.setStyleSheet("background-color: transparent;")
         single_layout = QVBoxLayout(single_page)
         single_layout.setContentsMargins(0, 0, 0, 0)
         single_layout.setSpacing(8)
@@ -153,7 +160,7 @@ class AssetCardWidget(QFrame):
         tpl_header_row = QHBoxLayout()
         self.chk_template = QCheckBox("启用推文模板图层 (PNG)")
         self.chk_template.setChecked(True)
-        self.chk_template.setStyleSheet("color: #60a5fa; font-weight: 600; font-size: 12px;")
+        self.chk_template.setStyleSheet("color: #007AFF; font-weight: 600; font-size: 12.5px;")
         self.chk_template.toggled.connect(self._on_template_toggled)
         tpl_header_row.addWidget(self.chk_template)
         tpl_header_row.addStretch()
@@ -184,13 +191,13 @@ class AssetCardWidget(QFrame):
         stats_layout.setContentsMargins(12, 10, 12, 10)
 
         self.lbl_valid_stat = QLabel("有效素材: 0")
-        self.lbl_valid_stat.setStyleSheet("color: #34d399; font-weight: 600;")
+        self.lbl_valid_stat.setStyleSheet("color: #059669; font-weight: 600;")
         self.lbl_dup_stat = QLabel("重复排除: 0")
-        self.lbl_dup_stat.setStyleSheet("color: #94a3b8;")
+        self.lbl_dup_stat.setStyleSheet("color: #6B7280;")
         self.lbl_bad_stat = QLabel("损坏/无效: 0")
-        self.lbl_bad_stat.setStyleSheet("color: #f87171;")
+        self.lbl_bad_stat.setStyleSheet("color: #DC2626;")
         self.lbl_dur_stat = QLabel("总时长: 0.0s")
-        self.lbl_dur_stat.setStyleSheet("color: #60a5fa; font-weight: 600;")
+        self.lbl_dur_stat.setStyleSheet("color: #007AFF; font-weight: 600;")
 
         stats_layout.addWidget(self.lbl_valid_stat)
         stats_layout.addWidget(self.lbl_dup_stat)
@@ -284,13 +291,13 @@ class AssetCardWidget(QFrame):
                 tag = " (默认模板已自动装载)" if auto else ""
                 if has_alpha:
                     self.template_info_lbl.setText(f"模板就绪: {w}x{h} RGBA 透明通道正常{tag}")
-                    self.template_info_lbl.setStyleSheet("color: #34d399;")
+                    self.template_info_lbl.setStyleSheet("color: #059669; font-size: 12px;")
                 else:
                     self.template_info_lbl.setText(f"警告: 模板为 {mode} 格式，未检测到透明 Alpha 通道{tag}")
-                    self.template_info_lbl.setStyleSheet("color: #f59e0b;")
+                    self.template_info_lbl.setStyleSheet("color: #D97706; font-size: 12px;")
         except Exception:
             self.template_info_lbl.setText(f"模板就绪: {p.name}")
-            self.template_info_lbl.setStyleSheet("color: #34d399;")
+            self.template_info_lbl.setStyleSheet("color: #059669; font-size: 12px;")
 
         self._notify_change()
 

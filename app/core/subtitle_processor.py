@@ -4,10 +4,11 @@ Handles SRT encoding normalization, intelligent line wrapping (protecting words 
 custom styling, position alignment, and FFmpeg subtitles filter syntax generation.
 """
 
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 import re
-from typing import Optional
+from typing import Dict, Optional
 import uuid
 
 from app.utils.path_utils import escape_ffmpeg_filter_path, ensure_dir
@@ -19,6 +20,207 @@ class SubtitlePosition(str, Enum):
     TOP = "top"          # 顶部居中 (Alignment=6)
 
 
+@dataclass(frozen=True)
+class SubtitleStylePreset:
+    key: str
+    label: str
+    primary_color: str       # ASS &HAABBGGRR
+    outline_color: str       # ASS &HAABBGGRR
+    outline_width: int
+    shadow: int
+    bold: bool
+    preview_fg: str          # Qt hex #RRGGBB
+    preview_outline: str     # Qt hex #RRGGBB
+    description: str = ""
+
+
+SUBTITLE_STYLE_PRESETS: Dict[str, SubtitleStylePreset] = {
+    "black_white_flat": SubtitleStylePreset(
+        key="black_white_flat",
+        label="黑字粗白边 (剪映扁平)",
+        primary_color="&H00000000",
+        outline_color="&H00FFFFFF",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#000000",
+        preview_outline="#FFFFFF",
+        description="纯黑粗体 + 粗白外描边 + 零阴影，贴合画面不悬浮",
+    ),
+    "white_black_flat": SubtitleStylePreset(
+        key="white_black_flat",
+        label="白字黑边 (扁平无影)",
+        primary_color="&H00FFFFFF",
+        outline_color="&H00000000",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FFFFFF",
+        preview_outline="#000000",
+        description="纯白粗体 + 黑色描边 + 零阴影，清爽贴合",
+    ),
+    "yellow_black_flat": SubtitleStylePreset(
+        key="yellow_black_flat",
+        label="黄字黑边 (醒目扁平)",
+        primary_color="&H0000E5FF",
+        outline_color="&H00000000",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FFE500",
+        preview_outline="#000000",
+        description="明黄粗体 + 黑色描边 + 零阴影，高对比度",
+    ),
+    "white_blue_flat": SubtitleStylePreset(
+        key="white_blue_flat",
+        label="白字蓝边 (清爽解说)",
+        primary_color="&H00FFFFFF",
+        outline_color="&H00D84E1D",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FFFFFF",
+        preview_outline="#1D4ED8",
+        description="白字深蓝粗描边 + 零阴影，清爽干净",
+    ),
+    "white_red_flat": SubtitleStylePreset(
+        key="white_red_flat",
+        label="白字红边 (热血爆款)",
+        primary_color="&H00FFFFFF",
+        outline_color="&H002626DC",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FFFFFF",
+        preview_outline="#DC2626",
+        description="白字正红粗描边 + 零阴影，强视觉冲击",
+    ),
+    "white_pink_flat": SubtitleStylePreset(
+        key="white_pink_flat",
+        label="白字粉边 (甜宠言情)",
+        primary_color="&H00FFFFFF",
+        outline_color="&H009948EC",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FFFFFF",
+        preview_outline="#EC4899",
+        description="白字玫粉描边 + 零阴影，适合甜宠/现代言情",
+    ),
+    "white_purple_flat": SubtitleStylePreset(
+        key="white_purple_flat",
+        label="白字紫边 (玄幻修仙)",
+        primary_color="&H00FFFFFF",
+        outline_color="&H00ED3A7C",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FFFFFF",
+        preview_outline="#7C3AED",
+        description="白字紫罗兰描边 + 零阴影，适合玄幻/奇幻题材",
+    ),
+    "gold_brown_flat": SubtitleStylePreset(
+        key="gold_brown_flat",
+        label="金字棕边 (古风宫斗)",
+        primary_color="&H0047E0FD",
+        outline_color="&H000F3578",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#FDE047",
+        preview_outline="#78350F",
+        description="浅金字深棕描边 + 零阴影，古风质感",
+    ),
+    "cyan_black_flat": SubtitleStylePreset(
+        key="cyan_black_flat",
+        label="青字黑边 (悬疑科幻)",
+        primary_color="&H00EED322",
+        outline_color="&H00000000",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#22D3EE",
+        preview_outline="#000000",
+        description="青蓝字黑描边 + 零阴影，冷色调悬疑感",
+    ),
+    "orange_white_flat": SubtitleStylePreset(
+        key="orange_white_flat",
+        label="橙字白边 (活力种草)",
+        primary_color="&H001673F9",
+        outline_color="&H00FFFFFF",
+        outline_width=2,
+        shadow=0,
+        bold=True,
+        preview_fg="#F97316",
+        preview_outline="#FFFFFF",
+        description="亮橙字粗白描边 + 零阴影，活泼醒目",
+    ),
+    "white_black_classic": SubtitleStylePreset(
+        key="white_black_classic",
+        label="白字黑边 (经典微影)",
+        primary_color="&H00FFFFFF",
+        outline_color="&H00000000",
+        outline_width=2,
+        shadow=1,
+        bold=False,
+        preview_fg="#FFFFFF",
+        preview_outline="#000000",
+        description="传统白字黑边，带轻微阴影立体感",
+    ),
+}
+
+DEFAULT_STYLE_PRESET_KEY = "black_white_flat"
+CUSTOM_STYLE_PRESET_KEY = "custom"
+
+
+def get_subtitle_style_preset(preset_key: Optional[str]) -> SubtitleStylePreset:
+    if preset_key and preset_key in SUBTITLE_STYLE_PRESETS:
+        return SUBTITLE_STYLE_PRESETS[preset_key]
+    return SUBTITLE_STYLE_PRESETS[DEFAULT_STYLE_PRESET_KEY]
+
+
+def hex_to_ass_color(hex_color: str, fallback: str = "&H00FFFFFF") -> str:
+    """Converts Qt #RRGGBB hex string to ASS &HAABBGGRR color string."""
+    s = (hex_color or "").strip().lstrip("#").upper()
+    if len(s) != 6 or not re.fullmatch(r"[0-9A-F]{6}", s):
+        return fallback
+    rr, gg, bb = s[0:2], s[2:4], s[4:6]
+    return f"&H00{bb}{gg}{rr}"
+
+
+def ass_color_to_hex(ass_color: str, fallback: str = "#FFFFFF") -> str:
+    """Converts ASS &HAABBGGRR color string to Qt #RRGGBB hex string."""
+    s = (ass_color or "").strip().upper()
+    m = re.match(r"^&H[0-9A-F]{2}([0-9A-F]{2})([0-9A-F]{2})([0-9A-F]{2})$", s)
+    if not m:
+        return fallback
+    bb, gg, rr = m.group(1), m.group(2), m.group(3)
+    return f"#{rr}{gg}{bb}"
+
+
+def infer_preset_key_from_style(
+    primary_color: str,
+    outline_color: str,
+    shadow: int = 0,
+    bold: bool = False,
+) -> str:
+    """Finds the best matching preset key for legacy projects without an explicit preset key."""
+    p_norm = (primary_color or "").strip().upper()
+    o_norm = (outline_color or "").strip().upper()
+    for key, preset in SUBTITLE_STYLE_PRESETS.items():
+        if (
+            preset.primary_color.upper() == p_norm
+            and preset.outline_color.upper() == o_norm
+            and preset.shadow == int(shadow)
+            and preset.bold == bool(bold)
+        ):
+            return key
+    for key, preset in SUBTITLE_STYLE_PRESETS.items():
+        if preset.primary_color.upper() == p_norm and preset.outline_color.upper() == o_norm:
+            return key
+    return "white_black_classic"
+
+
 class SubtitleConfig:
     def __init__(
         self,
@@ -28,6 +230,8 @@ class SubtitleConfig:
         outline_color: str = "&H00000000",  # Black outline
         outline_width: int = 2,
         shadow: int = 1,
+        bold: bool = False,
+        style_preset: Optional[str] = None,
         position: SubtitlePosition = SubtitlePosition.BOTTOM,
         margin_v: int = 100,  # Vertical margin in pixels
         margin_l: int = 60,   # Left safety margin
@@ -41,12 +245,48 @@ class SubtitleConfig:
         self.outline_color = outline_color
         self.outline_width = outline_width
         self.shadow = shadow
+        self.bold = bool(bold)
+        self.style_preset = style_preset
         self.position = position
         self.margin_v = margin_v
         self.margin_l = margin_l
         self.margin_r = margin_r
         self.max_line_chars = max_line_chars
         self.fonts_dir = str(Path(fonts_dir).resolve()) if fonts_dir else None
+
+    @classmethod
+    def from_preset(
+        cls,
+        preset_key: str,
+        font_name: str = "Microsoft YaHei",
+        font_size: int = 10,
+        outline_width: Optional[int] = None,
+        shadow: Optional[int] = None,
+        bold: Optional[bool] = None,
+        position: SubtitlePosition = SubtitlePosition.CENTER,
+        margin_v: int = 0,
+        margin_l: int = 30,
+        margin_r: int = 30,
+        max_line_chars: int = 24,
+        fonts_dir: Optional[str | Path] = None,
+    ) -> "SubtitleConfig":
+        preset = get_subtitle_style_preset(preset_key)
+        return cls(
+            font_name=font_name,
+            font_size=font_size,
+            primary_color=preset.primary_color,
+            outline_color=preset.outline_color,
+            outline_width=preset.outline_width if outline_width is None else int(outline_width),
+            shadow=preset.shadow if shadow is None else int(shadow),
+            bold=preset.bold if bold is None else bool(bold),
+            style_preset=preset.key,
+            position=position,
+            margin_v=margin_v,
+            margin_l=margin_l,
+            margin_r=margin_r,
+            max_line_chars=max_line_chars,
+            fonts_dir=fonts_dir,
+        )
 
     def get_alignment_code(self) -> int:
         """
@@ -66,9 +306,12 @@ class SubtitleConfig:
         alignment = self.get_alignment_code()
         # When vertically centered, MarginV should be 0 to keep dead center
         margin_v = 0 if self.position == SubtitlePosition.CENTER else self.margin_v
+        bold_val = 1 if self.bold else 0
         return (
             f"FontName={self.font_name},"
             f"FontSize={self.font_size},"
+            f"Bold={bold_val},"
+            f"BorderStyle=1,"
             f"PrimaryColour={self.primary_color},"
             f"OutlineColour={self.outline_color},"
             f"Outline={self.outline_width},"

@@ -46,7 +46,7 @@ class TaskItemWidget(QFrame):
         # Top row: Task name, Badge, and Action buttons
         top_row = QHBoxLayout()
         self.lbl_title = QLabel(f"{self.task.task_id}: {self.task.output_filename}")
-        self.lbl_title.setStyleSheet("font-weight: 600; color: #f1f2f6;")
+        self.lbl_title.setStyleSheet("font-weight: 600; color: #111827;")
 
         self.lbl_badge = QLabel("PENDING")
         self.lbl_badge.setProperty("class", "BadgePending")

@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QSlider, QLabel, QFrame, QSizePolicy
 )
+from app.ui.ui_helpers import tinted_icon, tinted_pixmap
 
 
 class VideoPlayerWidget(QWidget):
@@ -48,7 +49,7 @@ class VideoPlayerWidget(QWidget):
         # 1. 9:16 Aspect-Ratio Viewport Container
         self.video_container = QFrame()
         self.video_container.setStyleSheet(
-            "background-color: #050608; border-radius: 8px; border: 1px solid #1e222d;"
+            "background-color: #111827; border-radius: 14px; border: 1px solid #E5E7EB;"
         )
         container_layout = QVBoxLayout(self.video_container)
         container_layout.setContentsMargins(2, 2, 2, 2)
@@ -86,10 +87,14 @@ class VideoPlayerWidget(QWidget):
         ctrl_layout.setContentsMargins(4, 0, 4, 0)
         ctrl_layout.setSpacing(10)
 
-        # Play / Pause Button
+        # Play / Pause Button (Circular Royal Blue)
         self.btn_play = QPushButton()
-        self.btn_play.setFixedSize(34, 34)
+        self.btn_play.setFixedSize(36, 36)
         self.btn_play.setCursor(Qt.PointingHandCursor)
+        self.btn_play.setStyleSheet(
+            "QPushButton { background-color: #007AFF; border: none; border-radius: 18px; }"
+            "QPushButton:hover { background-color: #0066D6; }"
+        )
         self._update_play_icon(False)
         self.btn_play.clicked.connect(self.toggle_play)
         ctrl_layout.addWidget(self.btn_play)
@@ -97,7 +102,7 @@ class VideoPlayerWidget(QWidget):
         # Timecode Label: 00:00 / 00:00
         self.lbl_timecode = QLabel("00:00 / 00:00")
         self.lbl_timecode.setStyleSheet(
-            "color: #94a3b8; font-family: monospace; font-size: 12px; font-weight: 500;"
+            "color: #4B5563; font-family: monospace; font-size: 12px; font-weight: 600;"
         )
         ctrl_layout.addWidget(self.lbl_timecode)
 
@@ -105,9 +110,7 @@ class VideoPlayerWidget(QWidget):
 
         # Volume Controls
         lbl_vol = QLabel()
-        vol_icon = self.icons_dir / "volume-2.svg"
-        if vol_icon.is_file():
-            lbl_vol.setPixmap(QIcon(str(vol_icon)).pixmap(QSize(16, 16)))
+        lbl_vol.setPixmap(tinted_pixmap(self.icons_dir, "volume-2.svg", "#4B5563", 16))
         ctrl_layout.addWidget(lbl_vol)
 
         self.slider_volume = QSlider(Qt.Horizontal)
@@ -167,8 +170,8 @@ class VideoPlayerWidget(QWidget):
         icon_file = "pause.svg" if is_playing else "play.svg"
         p = self.icons_dir / icon_file
         if p.is_file():
-            self.btn_play.setIcon(QIcon(str(p)))
-            self.btn_play.setIconSize(QSize(18, 18))
+            self.btn_play.setIcon(tinted_icon(self.icons_dir, icon_file, "#FFFFFF", 18))
+            self.btn_play.setIconSize(QSize(16, 16))
         else:
             self.btn_play.setText("暂停" if is_playing else "播放")
 

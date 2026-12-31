@@ -213,6 +213,39 @@ def resolve_encoder_profile(
     )
 
 
+def parse_bitrate_to_kbps(video_bitrate: str, default_kbps: int = 6000) -> int:
+    """
+    Parses a human-readable bitrate string (e.g. "6M", "8.5M", "4500k", "6000000")
+    into an integer kilobits-per-second (kbps) value clamped to [500, 100000].
+    """
+    if not video_bitrate:
+        return default_kbps
+    raw = str(video_bitrate).strip().lower()
+    if not raw:
+        return default_kbps
+    try:
+        if raw.endswith("mbps"):
+            val_kbps = int(round(float(raw[:-4].strip()) * 1000))
+        elif raw.endswith("m"):
+            val_kbps = int(round(float(raw[:-1].strip()) * 1000))
+        elif raw.endswith("kbps"):
+            val_kbps = int(round(float(raw[:-4].strip())))
+        elif raw.endswith("k"):
+            val_kbps = int(round(float(raw[:-1].strip())))
+        else:
+            num = float(raw)
+            # Treat small numbers (<= 100) as Mbps, medium (<= 100000) as kbps, larger as bps
+            if num <= 100:
+                val_kbps = int(round(num * 1000))
+            elif num <= 100000:
+                val_kbps = int(round(num))
+            else:
+                val_kbps = int(round(num / 1000.0))
+    except ValueError:
+        return default_kbps
+    return max(500, min(100000, val_kbps))
+
+
 def build_video_encode_args(
     profile: EncoderProfile,
     video_bitrate: str,
@@ -220,12 +253,22 @@ def build_video_encode_args(
 ) -> list[str]:
     """
     Builds FFmpeg video encoder CLI arguments for the selected EncoderProfile.
+    Adds VBR peak headroom (-maxrate / -bufsize) for non-CBR encoders to prevent
+    macroblocking on complex or noisy frames.
     """
+    kbps = parse_bitrate_to_kbps(video_bitrate, default_kbps=6000)
     args = [
         "-c:v", profile.codec,
         *profile.extra_args,
-        "-b:v", video_bitrate,
+        "-b:v", f"{kbps}k",
     ]
+    if profile.codec != "h264_mf":
+        maxrate_kbps = int(round(kbps * 1.5))
+        bufsize_kbps = kbps * 2
+        args.extend([
+            "-maxrate", f"{maxrate_kbps}k",
+            "-bufsize", f"{bufsize_kbps}k",
+        ])
     if not profile.is_hardware and max_threads and max_threads > 0:
         args.extend(["-threads", str(max_threads)])
     return args

@@ -16,7 +16,7 @@ from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QIcon, QPixmap, QDragEnterEvent, QDropEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel, QPushButton,
-    QCheckBox, QSlider, QSpinBox, QLineEdit, QFileDialog, QProgressBar,
+    QCheckBox, QSlider, QSpinBox, QDoubleSpinBox, QLineEdit, QFileDialog, QProgressBar,
     QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QFrame,
     QScrollArea, QMessageBox, QGroupBox
 )
@@ -24,15 +24,23 @@ from PySide6.QtWidgets import (
 from app.core.color_matrix_processor import (
     ColorMatrixConfig,
     COLOR_PRESETS,
+    BITRATE_PRESETS,
+    DEFAULT_MATRIX_BITRATE,
+    DEFAULT_MATRIX_SPEED,
+    MIN_MATRIX_SPEED,
+    MAX_MATRIX_SPEED,
+    clamp_speed,
     get_default_badge_path,
 )
 from app.core.color_preview_engine import ColorPreviewEngine
+from app.core.user_preferences import UserPreferencesStore
 from app.services.badge_service import BadgeService
 from app.ui.color_matrix_thread import (
     ColorMatrixExportThread,
     VideoQueueItem,
 )
 from app.core.hw_encoder import get_best_hardware_encoder, EncoderProfile
+from app.ui.ui_helpers import tinted_icon, tinted_pixmap, apply_card_shadow
 from app.utils.ffmpeg_utils import get_ffmpeg_path
 from app.utils.path_utils import normalize_path
 
@@ -67,6 +75,10 @@ class ColorMatrixPage(QWidget):
         self.preview_aspect_mode: str = "landscape"  # 'landscape' or 'portrait'
         self.output_dir: Path = self.project_root / "output" / "matrix_color"
 
+        # User Preferences Persistence (bitrate, etc.)
+        self.prefs_store = UserPreferencesStore()
+        self._matrix_prefs = self.prefs_store.get_color_matrix_prefs()
+
         # Watermark Badge Persistence Service
         self.badge_service = BadgeService(self.project_root)
         self.badges_dir = self.badge_service.get_badge_library_dir()
@@ -82,27 +94,26 @@ class ColorMatrixPage(QWidget):
         self._init_ui()
         self.setAcceptDrops(True)
 
-    def _icon(self, name: str) -> QIcon:
-        p = self.icons_dir / name
-        return QIcon(str(p)) if p.is_file() else QIcon()
+    def _icon(self, name: str, color: str = "#374151") -> QIcon:
+        return tinted_icon(self.icons_dir, name, color, 20)
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(12, 10, 12, 10)
-        main_layout.setSpacing(10)
+        main_layout.setContentsMargins(2, 2, 2, 4)
+        main_layout.setSpacing(12)
 
         # 1. Top Mini Status Bar (Hardware Indicator & Quick Summary)
         main_layout.addLayout(self._create_top_bar())
 
         # 2. Main Content Splitter (Left: Queue + Config, Right: Live Monitor)
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setHandleWidth(8)
+        splitter.setHandleWidth(12)
 
         # Left Column: Configuration & Batch Queue
         left_container = QWidget()
         left_layout = QVBoxLayout(left_container)
         left_layout.setContentsMargins(0, 0, 4, 0)
-        left_layout.setSpacing(10)
+        left_layout.setSpacing(12)
 
         left_layout.addWidget(self._create_source_banner_card())
         left_layout.addWidget(self._create_matrix_config_card())
@@ -120,18 +131,16 @@ class ColorMatrixPage(QWidget):
 
         main_layout.addWidget(splitter, stretch=1)
         self._populate_badge_combos()
+        self._update_speed_hint()
+        self._update_target_summary()
 
     def _create_top_bar(self) -> QHBoxLayout:
         bar = QHBoxLayout()
-        bar.setContentsMargins(4, 2, 4, 2)
+        bar.setContentsMargins(2, 0, 2, 2)
         bar.setSpacing(12)
 
-        title = QLabel("矩阵调色工坊")
-        title.setStyleSheet("font-size: 15px; font-weight: 700; color: #f8fafc;")
-        bar.addWidget(title)
-
         sub_desc = QLabel("一键批量多色调调色 · 1280×720横屏 / 720×1280竖屏规整 · 防搬重数字指纹")
-        sub_desc.setStyleSheet("font-size: 12px; color: #64748b;")
+        sub_desc.setStyleSheet("font-size: 12.5px; color: #6B7280;")
         bar.addWidget(sub_desc)
 
         bar.addStretch()
@@ -139,40 +148,28 @@ class ColorMatrixPage(QWidget):
         # Hardware acceleration badge
         hw_name = self.hw_profile.display_name if self.hw_profile else "CPU 软编模式"
         hw_pill = QLabel(f"硬件加速: {hw_name}")
-        hw_pill.setStyleSheet(
-            "background-color: #1e293b; color: #38bdf8; font-size: 11px; "
-            "font-weight: 600; padding: 4px 10px; border-radius: 6px; border: 1px solid #334155;"
-        )
+        hw_pill.setProperty("class", "BadgeRunning")
         bar.addWidget(hw_pill)
         return bar
 
     def _create_source_banner_card(self) -> QFrame:
         card = QFrame()
-        card.setObjectName("SourceBannerCard")
-        card.setStyleSheet(
-            "QFrame#SourceBannerCard {"
-            "  background: #18191e; border: 1px solid #2e3039; border-radius: 8px; padding: 8px 12px;"
-            "}"
-        )
+        card.setProperty("class", "CardFrame")
+        apply_card_shadow(card)
         layout = QHBoxLayout(card)
-        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(10)
 
         icon_lbl = QLabel()
-        icon_lbl.setPixmap(self._icon("film.svg").pixmap(QSize(20, 20)))
+        icon_lbl.setPixmap(tinted_pixmap(self.icons_dir, "film.svg", "#007AFF", 18))
         layout.addWidget(icon_lbl)
 
         self.lbl_current_video_info = QLabel("当前未选中视频（点击下方「添加视频」或将视频拖入窗口）")
-        self.lbl_current_video_info.setStyleSheet("color: #94a3b8; font-size: 13px; font-weight: 500;")
+        self.lbl_current_video_info.setStyleSheet("color: #4B5563; font-size: 13px; font-weight: 500;")
         layout.addWidget(self.lbl_current_video_info, stretch=1)
 
         btn_pick = QPushButton("选择视频文件...")
         btn_pick.setCursor(Qt.PointingHandCursor)
-        btn_pick.setStyleSheet(
-            "QPushButton { background: #262833; border: 1px solid #3e4251; border-radius: 6px; "
-            "color: #e2e8f0; padding: 5px 12px; font-size: 12px; font-weight: 500; }"
-            "QPushButton:hover { background: #323544; border-color: #6366f1; }"
-        )
         btn_pick.clicked.connect(self._on_click_add_videos)
         layout.addWidget(btn_pick)
 
@@ -180,29 +177,25 @@ class ColorMatrixPage(QWidget):
 
     def _create_matrix_config_card(self) -> QFrame:
         card = QFrame()
-        card.setObjectName("MatrixConfigCard")
-        card.setStyleSheet(
-            "QFrame#MatrixConfigCard {"
-            "  background: #18191e; border: 1px solid #272832; border-radius: 8px; padding: 12px;"
-            "}"
-        )
+        card.setProperty("class", "CardFrame")
+        apply_card_shadow(card)
         vbox = QVBoxLayout(card)
-        vbox.setContentsMargins(12, 10, 12, 10)
-        vbox.setSpacing(10)
+        vbox.setContentsMargins(18, 16, 18, 16)
+        vbox.setSpacing(12)
 
         # 1. Output Color Palettes Checkboxes
         color_row = QHBoxLayout()
         color_row.setSpacing(8)
 
         lbl_out = QLabel("输出:")
-        lbl_out.setStyleSheet("font-size: 12px; font-weight: 600; color: #cbd5e1;")
+        lbl_out.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #111827;")
         color_row.addWidget(lbl_out)
 
         # Digital Fingerprint (Anti-Deduplication)
         self.chk_fingerprint = QCheckBox("指纹")
         self.chk_fingerprint.setChecked(True)
         self.chk_fingerprint.setToolTip("注入无感动态微噪点与元数据脱敏，有效防止平台同质化搬运风控")
-        self.chk_fingerprint.setStyleSheet("color: #38bdf8; font-size: 12px; font-weight: 600;")
+        self.chk_fingerprint.setStyleSheet("color: #007AFF; font-size: 12.5px; font-weight: 600;")
         color_row.addWidget(self.chk_fingerprint)
 
         self.color_checkboxes: dict[str, QCheckBox] = {}
@@ -210,7 +203,7 @@ class ColorMatrixPage(QWidget):
             chk = QCheckBox(name)
             chk.setChecked(True)
             chk.setStyleSheet(
-                f"QCheckBox {{ color: {hex_color}; font-size: 12px; font-weight: 600; spacing: 4px; }}"
+                f"QCheckBox {{ color: #1F2937; font-size: 12.5px; font-weight: 600; spacing: 5px; }}"
                 f"QCheckBox::indicator:checked {{ background-color: {hex_color}; border-color: {hex_color}; }}"
             )
             chk.stateChanged.connect(self._update_target_summary)
@@ -222,10 +215,10 @@ class ColorMatrixPage(QWidget):
 
         # 2. Output Resolution & Badge
         spec_row = QHBoxLayout()
-        spec_row.setSpacing(10)
+        spec_row.setSpacing(12)
 
         lbl_spec = QLabel("输出规格:")
-        lbl_spec.setStyleSheet("font-size: 12px; font-weight: 600; color: #cbd5e1;")
+        lbl_spec.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #111827;")
         spec_row.addWidget(lbl_spec)
 
         self.chk_orig_size = QCheckBox("原尺寸")
@@ -245,7 +238,7 @@ class ColorMatrixPage(QWidget):
 
         self.chk_badge = QCheckBox("添加角标")
         self.chk_badge.setChecked(True)
-        self.chk_badge.setStyleSheet("color: #fb7185; font-size: 12px; font-weight: 600;")
+        self.chk_badge.setStyleSheet("color: #E11D48; font-size: 12.5px; font-weight: 600;")
         self.chk_badge.stateChanged.connect(self._on_badge_toggled)
         spec_row.addWidget(self.chk_badge)
 
@@ -254,48 +247,34 @@ class ColorMatrixPage(QWidget):
 
         # 2.5 Dedicated Badge Management Card
         self.badge_box = QFrame()
-        self.badge_box.setObjectName("BadgeBox")
-        self.badge_box.setStyleSheet(
-            "QFrame#BadgeBox { background: #131418; border: 1px solid #282a36; border-radius: 6px; padding: 8px 10px; }"
-        )
+        self.badge_box.setProperty("class", "SubCardFrame")
         badge_layout = QVBoxLayout(self.badge_box)
-        badge_layout.setContentsMargins(8, 6, 8, 6)
-        badge_layout.setSpacing(6)
+        badge_layout.setContentsMargins(12, 10, 12, 10)
+        badge_layout.setSpacing(8)
 
         # Badge Top Row: Title + Library Actions
         b_hdr = QHBoxLayout()
-        b_hdr_lbl = QLabel("专属角标库 (上传一次本地永久保存 · 下拉直接选用)")
-        b_hdr_lbl.setStyleSheet("color: #e2e8f0; font-size: 12px; font-weight: 600;")
+        b_hdr_lbl = QLabel("专属角标库 (本地永久保存)")
+        b_hdr_lbl.setStyleSheet("color: #1F2937; font-size: 12px; font-weight: 600;")
         b_hdr.addWidget(b_hdr_lbl)
         b_hdr.addStretch()
 
-        btn_upload_badge = QPushButton("+ 上传新角标...")
+        btn_upload_badge = QPushButton("上传新角标...")
+        btn_upload_badge.setProperty("class", "PrimaryBtn")
         btn_upload_badge.setCursor(Qt.PointingHandCursor)
-        btn_upload_badge.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:1 #6366f1); "
-            "color: #ffffff; border: none; border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: 600; }"
-            "QPushButton:hover { background: #4338ca; }"
-        )
+        btn_upload_badge.setStyleSheet("padding: 4px 12px; font-size: 11.5px; border-radius: 8px;")
         btn_upload_badge.clicked.connect(self._on_upload_new_badge)
         b_hdr.addWidget(btn_upload_badge)
 
         btn_open_badge_dir = QPushButton("打开角标库")
         btn_open_badge_dir.setCursor(Qt.PointingHandCursor)
-        btn_open_badge_dir.setStyleSheet(
-            "QPushButton { background: #22242f; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #cbd5e1; padding: 2px 8px; font-size: 11px; }"
-            "QPushButton:hover { background: #2d3140; color: #ffffff; }"
-        )
+        btn_open_badge_dir.setStyleSheet("padding: 4px 10px; font-size: 11.5px; border-radius: 8px;")
         btn_open_badge_dir.clicked.connect(self._on_open_badge_dir)
         b_hdr.addWidget(btn_open_badge_dir)
 
         btn_refresh_badges = QPushButton("刷新库")
         btn_refresh_badges.setCursor(Qt.PointingHandCursor)
-        btn_refresh_badges.setStyleSheet(
-            "QPushButton { background: #22242f; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #cbd5e1; padding: 2px 8px; font-size: 11px; }"
-            "QPushButton:hover { background: #2d3140; color: #38bdf8; }"
-        )
+        btn_refresh_badges.setStyleSheet("padding: 4px 10px; font-size: 11.5px; border-radius: 8px;")
         btn_refresh_badges.clicked.connect(self._on_refresh_badge_library)
         b_hdr.addWidget(btn_refresh_badges)
         badge_layout.addLayout(b_hdr)
@@ -303,21 +282,17 @@ class ColorMatrixPage(QWidget):
         # Landscape Badge Row (Dropdown + Set Default Checkbox)
         land_row = QHBoxLayout()
         lbl_l_tag = QLabel("横板角标 (16:9):")
-        lbl_l_tag.setStyleSheet("color: #94a3b8; font-size: 11px; min-width: 90px;")
+        lbl_l_tag.setStyleSheet("color: #6B7280; font-size: 11.5px; min-width: 96px;")
         land_row.addWidget(lbl_l_tag)
 
         self.cmb_landscape_badge = QComboBox()
-        self.cmb_landscape_badge.setStyleSheet(
-            "QComboBox { background: #1a1c24; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #f1f5f9; padding: 3px 8px; font-size: 11px; min-width: 180px; }"
-            "QComboBox QAbstractItemView { background: #1a1c24; color: #f1f5f9; selection-background-color: #312e81; }"
-        )
+        self.cmb_landscape_badge.setMinimumWidth(180)
         self.cmb_landscape_badge.currentIndexChanged.connect(self._on_landscape_badge_changed)
         land_row.addWidget(self.cmb_landscape_badge, stretch=1)
 
         self.chk_landscape_default = QCheckBox("设为横板默认")
         self.chk_landscape_default.setToolTip("勾选后下次打开软件自动选用此角标，无需重复选择")
-        self.chk_landscape_default.setStyleSheet("color: #38bdf8; font-size: 11px;")
+        self.chk_landscape_default.setStyleSheet("color: #007AFF; font-size: 11.5px;")
         self.chk_landscape_default.stateChanged.connect(self._on_landscape_default_toggled)
         land_row.addWidget(self.chk_landscape_default)
         badge_layout.addLayout(land_row)
@@ -325,21 +300,17 @@ class ColorMatrixPage(QWidget):
         # Portrait Badge Row (Dropdown + Set Default Checkbox)
         port_row = QHBoxLayout()
         lbl_p_tag = QLabel("竖版角标 (9:16):")
-        lbl_p_tag.setStyleSheet("color: #94a3b8; font-size: 11px; min-width: 90px;")
+        lbl_p_tag.setStyleSheet("color: #6B7280; font-size: 11.5px; min-width: 96px;")
         port_row.addWidget(lbl_p_tag)
 
         self.cmb_portrait_badge = QComboBox()
-        self.cmb_portrait_badge.setStyleSheet(
-            "QComboBox { background: #1a1c24; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #f1f5f9; padding: 3px 8px; font-size: 11px; min-width: 180px; }"
-            "QComboBox QAbstractItemView { background: #1a1c24; color: #f1f5f9; selection-background-color: #312e81; }"
-        )
+        self.cmb_portrait_badge.setMinimumWidth(180)
         self.cmb_portrait_badge.currentIndexChanged.connect(self._on_portrait_badge_changed)
         port_row.addWidget(self.cmb_portrait_badge, stretch=1)
 
         self.chk_portrait_default = QCheckBox("设为竖版默认")
         self.chk_portrait_default.setToolTip("勾选后下次打开软件自动选用此角标，无需重复选择")
-        self.chk_portrait_default.setStyleSheet("color: #a78bfa; font-size: 11px;")
+        self.chk_portrait_default.setStyleSheet("color: #7C3AED; font-size: 11.5px;")
         self.chk_portrait_default.stateChanged.connect(self._on_portrait_default_toggled)
         port_row.addWidget(self.chk_portrait_default)
         badge_layout.addLayout(port_row)
@@ -351,52 +322,131 @@ class ColorMatrixPage(QWidget):
         ctrl_row.setSpacing(12)
 
         lbl_st = QLabel("调色强度:")
-        lbl_st.setStyleSheet("font-size: 12px; font-weight: 600; color: #cbd5e1;")
+        lbl_st.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #111827;")
         ctrl_row.addWidget(lbl_st)
 
         self.slider_strength = QSlider(Qt.Horizontal)
         self.slider_strength.setRange(0, 100)
         self.slider_strength.setValue(60)
-        self.slider_strength.setStyleSheet(
-            "QSlider::groove:horizontal { height: 4px; background: #334155; border-radius: 2px; }"
-            "QSlider::sub-page:horizontal { background: #6366f1; border-radius: 2px; }"
-            "QSlider::handle:horizontal { background: #e0e7ff; width: 14px; margin: -5px 0; border-radius: 7px; }"
-        )
         self.slider_strength.valueChanged.connect(self._on_strength_slider_changed)
         ctrl_row.addWidget(self.slider_strength, stretch=1)
 
         self.lbl_strength_val = QLabel("强度: 60%")
-        self.lbl_strength_val.setStyleSheet("color: #a5b4fc; font-size: 12px; font-weight: 600; min-width: 75px;")
+        self.lbl_strength_val.setStyleSheet("color: #007AFF; font-size: 12.5px; font-weight: 700; min-width: 75px;")
         ctrl_row.addWidget(self.lbl_strength_val)
 
         ctrl_row.addSpacing(12)
 
         lbl_copies = QLabel("每种颜色生成:")
-        lbl_copies.setStyleSheet("font-size: 12px; color: #94a3b8;")
+        lbl_copies.setStyleSheet("font-size: 12px; color: #4B5563;")
         ctrl_row.addWidget(lbl_copies)
 
         self.spin_copies = QSpinBox()
         self.spin_copies.setRange(1, 10)
         self.spin_copies.setValue(1)
-        self.spin_copies.setStyleSheet(
-            "background: #111216; border: 1px solid #334155; border-radius: 4px; "
-            "color: #f8fafc; padding: 2px 6px; font-size: 12px; min-width: 45px;"
-        )
+        self.spin_copies.setAlignment(Qt.AlignCenter)
+        self.spin_copies.setMinimumWidth(88)
         self.spin_copies.valueChanged.connect(self._update_target_summary)
         ctrl_row.addWidget(self.spin_copies)
 
         lbl_copies_unit = QLabel("个")
-        lbl_copies_unit.setStyleSheet("font-size: 12px; color: #64748b;")
+        lbl_copies_unit.setStyleSheet("font-size: 12px; color: #6B7280;")
         ctrl_row.addWidget(lbl_copies_unit)
 
         ctrl_row.addStretch()
         vbox.addLayout(ctrl_row)
 
+        # 3.5 Output Video Bitrate Control Row
+        bitrate_row = QHBoxLayout()
+        bitrate_row.setSpacing(10)
+
+        lbl_bitrate = QLabel("输出码率:")
+        lbl_bitrate.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #111827;")
+        bitrate_row.addWidget(lbl_bitrate)
+
+        self.cmb_bitrate = QComboBox()
+        self.cmb_bitrate.setMinimumWidth(210)
+        for key, label in BITRATE_PRESETS:
+            self.cmb_bitrate.addItem(label, key)
+
+        saved_mode = str(self._matrix_prefs.get("video_bitrate_mode", DEFAULT_MATRIX_BITRATE))
+        matched_idx = self.cmb_bitrate.findData(saved_mode)
+        if matched_idx < 0:
+            matched_idx = self.cmb_bitrate.findData(DEFAULT_MATRIX_BITRATE)
+        self.cmb_bitrate.setCurrentIndex(max(0, matched_idx))
+        self.cmb_bitrate.currentIndexChanged.connect(self._on_bitrate_changed)
+        bitrate_row.addWidget(self.cmb_bitrate)
+
+        self.spin_custom_bitrate = QDoubleSpinBox()
+        self.spin_custom_bitrate.setRange(1.0, 50.0)
+        self.spin_custom_bitrate.setSingleStep(0.5)
+        self.spin_custom_bitrate.setDecimals(1)
+        self.spin_custom_bitrate.setSuffix(" Mbps")
+        self.spin_custom_bitrate.setAlignment(Qt.AlignCenter)
+        self.spin_custom_bitrate.setMinimumWidth(112)
+        try:
+            saved_custom = float(self._matrix_prefs.get("custom_bitrate_mbps", 8.0))
+        except (TypeError, ValueError):
+            saved_custom = 8.0
+        self.spin_custom_bitrate.setValue(max(1.0, min(50.0, saved_custom)))
+        self.spin_custom_bitrate.setVisible(self.cmb_bitrate.currentData() == "custom")
+        self.spin_custom_bitrate.valueChanged.connect(self._on_custom_bitrate_changed)
+        bitrate_row.addWidget(self.spin_custom_bitrate)
+
+        lbl_bitrate_tip = QLabel("码率越高画质越清晰，文件体积相应增大")
+        lbl_bitrate_tip.setStyleSheet("color: #6B7280; font-size: 11.5px;")
+        bitrate_row.addWidget(lbl_bitrate_tip)
+
+        bitrate_row.addStretch()
+        vbox.addLayout(bitrate_row)
+
+        # 3.6 Video Speed & Audio Pitch Control Row
+        speed_row = QHBoxLayout()
+        speed_row.setSpacing(8)
+
+        lbl_speed = QLabel("视频变速:")
+        lbl_speed.setStyleSheet("font-size: 12.5px; font-weight: 700; color: #111827;")
+        speed_row.addWidget(lbl_speed)
+
+        self.spin_speed = QDoubleSpinBox()
+        self.spin_speed.setRange(MIN_MATRIX_SPEED, MAX_MATRIX_SPEED)
+        self.spin_speed.setSingleStep(0.05)
+        self.spin_speed.setDecimals(2)
+        self.spin_speed.setSuffix("x")
+        self.spin_speed.setAlignment(Qt.AlignCenter)
+        self.spin_speed.setMinimumWidth(94)
+        saved_speed = clamp_speed(self._matrix_prefs.get("video_speed", DEFAULT_MATRIX_SPEED))
+        self.spin_speed.setValue(saved_speed)
+        self.spin_speed.valueChanged.connect(self._on_speed_changed)
+        speed_row.addWidget(self.spin_speed)
+
+        for preset_val, preset_text in [(1.0, "1.0x"), (1.05, "1.05x"), (1.1, "1.1x"), (1.2, "1.2x"), (1.5, "1.5x")]:
+            btn_sp = QPushButton(preset_text)
+            btn_sp.setCursor(Qt.PointingHandCursor)
+            btn_sp.setStyleSheet("padding: 3px 8px; font-size: 11.5px; border-radius: 6px;")
+            btn_sp.clicked.connect(lambda _checked=False, v=preset_val: self.spin_speed.setValue(v))
+            speed_row.addWidget(btn_sp)
+
+        speed_row.addSpacing(4)
+        self.chk_pitch_shift = QCheckBox("声音变调")
+        self.chk_pitch_shift.setChecked(bool(self._matrix_prefs.get("audio_pitch_shift", False)))
+        self.chk_pitch_shift.setToolTip("默认关闭（变速不变调，保持人声自然）；勾选后声音音调随倍速变化")
+        self.chk_pitch_shift.setStyleSheet("color: #374151; font-size: 12px;")
+        self.chk_pitch_shift.stateChanged.connect(self._on_pitch_shift_changed)
+        speed_row.addWidget(self.chk_pitch_shift)
+
+        self.lbl_speed_hint = QLabel("")
+        self.lbl_speed_hint.setStyleSheet("color: #6B7280; font-size: 11.5px;")
+        speed_row.addWidget(self.lbl_speed_hint)
+
+        speed_row.addStretch()
+        vbox.addLayout(speed_row)
+
         # 4. Target Summary Statement
         self.lbl_summary_statement = QLabel("将生成 14 个视频")
         self.lbl_summary_statement.setStyleSheet(
-            "background: #101115; border-left: 3px solid #6366f1; padding: 6px 10px; "
-            "color: #94a3b8; font-size: 12px; border-radius: 2px;"
+            "background: #EFF6FF; border-left: 3px solid #007AFF; padding: 7px 12px; "
+            "color: #1E40AF; font-size: 12px; font-weight: 500; border-radius: 6px;"
         )
         vbox.addWidget(self.lbl_summary_statement)
 
@@ -404,40 +454,27 @@ class ColorMatrixPage(QWidget):
 
     def _create_queue_card(self) -> QFrame:
         card = QFrame()
-        card.setObjectName("QueueCard")
-        card.setStyleSheet(
-            "QFrame#QueueCard {"
-            "  background: #18191e; border: 1px solid #272832; border-radius: 8px; padding: 10px;"
-            "}"
-        )
+        card.setProperty("class", "CardFrame")
+        apply_card_shadow(card)
         vbox = QVBoxLayout(card)
-        vbox.setContentsMargins(10, 8, 10, 8)
-        vbox.setSpacing(8)
+        vbox.setContentsMargins(18, 14, 18, 14)
+        vbox.setSpacing(10)
 
         # Queue Header
         q_hdr = QHBoxLayout()
         self.lbl_queue_count = QLabel("批量队列: 0 个视频 (可拖入多个，最多 100 个)")
-        self.lbl_queue_count.setStyleSheet("font-size: 12px; font-weight: 600; color: #cbd5e1;")
+        self.lbl_queue_count.setStyleSheet("font-size: 13px; font-weight: 700; color: #111827;")
         q_hdr.addWidget(self.lbl_queue_count)
         q_hdr.addStretch()
 
         btn_add = QPushButton("添加视频...")
         btn_add.setCursor(Qt.PointingHandCursor)
-        btn_add.setStyleSheet(
-            "QPushButton { background: #262833; border: 1px solid #3e4251; border-radius: 4px; "
-            "color: #e2e8f0; padding: 3px 10px; font-size: 11px; }"
-            "QPushButton:hover { background: #323544; border-color: #6366f1; }"
-        )
         btn_add.clicked.connect(self._on_click_add_videos)
         q_hdr.addWidget(btn_add)
 
         btn_clear = QPushButton("清空队列")
+        btn_clear.setProperty("class", "DangerBtn")
         btn_clear.setCursor(Qt.PointingHandCursor)
-        btn_clear.setStyleSheet(
-            "QPushButton { background: transparent; border: 1px solid #334155; border-radius: 4px; "
-            "color: #94a3b8; padding: 3px 8px; font-size: 11px; }"
-            "QPushButton:hover { color: #ef4444; border-color: #ef4444; }"
-        )
         btn_clear.clicked.connect(self._on_clear_queue)
         q_hdr.addWidget(btn_clear)
 
@@ -456,12 +493,7 @@ class ColorMatrixPage(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.verticalHeader().setVisible(False)
-        self.table.setStyleSheet(
-            "QTableWidget { background: #111216; border: 1px solid #232530; border-radius: 4px; "
-            "gridline-color: #1e2029; color: #e2e8f0; font-size: 12px; }"
-            "QHeaderView::section { background: #1a1c24; color: #94a3b8; border: none; padding: 4px; font-weight: 600; }"
-            "QTableWidget::item:selected { background: #272b38; }"
-        )
+        self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.itemSelectionChanged.connect(self._on_table_row_selected)
         vbox.addWidget(self.table)
 
@@ -469,30 +501,22 @@ class ColorMatrixPage(QWidget):
 
     def _create_action_bar_card(self) -> QFrame:
         card = QFrame()
-        card.setObjectName("ActionBarCard")
-        card.setStyleSheet(
-            "QFrame#ActionBarCard {"
-            "  background: #18191e; border: 1px solid #272832; border-radius: 8px; padding: 10px;"
-            "}"
-        )
+        card.setProperty("class", "CardFrame")
+        apply_card_shadow(card)
         vbox = QVBoxLayout(card)
-        vbox.setContentsMargins(10, 8, 10, 8)
-        vbox.setSpacing(8)
+        vbox.setContentsMargins(18, 14, 18, 14)
+        vbox.setSpacing(10)
 
         # Progress bar
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(6)
-        self.progress_bar.setStyleSheet(
-            "QProgressBar { background: #1e293b; border-radius: 3px; border: none; }"
-            "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6366f1, stop:1 #22c55e); border-radius: 3px; }"
-        )
+        self.progress_bar.setFixedHeight(8)
         vbox.addWidget(self.progress_bar)
 
         self.lbl_progress_status = QLabel("就绪 (等待添加任务)")
-        self.lbl_progress_status.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        self.lbl_progress_status.setStyleSheet("color: #6B7280; font-size: 11.5px;")
         vbox.addWidget(self.lbl_progress_status)
 
         # Buttons Row
@@ -500,97 +524,73 @@ class ColorMatrixPage(QWidget):
         btn_row.setSpacing(10)
 
         self.btn_start = QPushButton("开始生成")
-        self.btn_start.setIcon(self._icon("play.svg"))
+        self.btn_start.setProperty("class", "PrimaryBtn")
+        self.btn_start.setIcon(self._icon("play.svg", "#FFFFFF"))
         self.btn_start.setIconSize(QSize(16, 16))
         self.btn_start.setCursor(Qt.PointingHandCursor)
-        self.btn_start.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:1 #6366f1); "
-            "color: #ffffff; border: none; border-radius: 6px; padding: 8px 24px; font-size: 13px; font-weight: 600; }"
-            "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4338ca, stop:1 #4f46e5); }"
-            "QPushButton:disabled { background: #334155; color: #64748b; }"
-        )
         self.btn_start.clicked.connect(self._on_start_export)
         btn_row.addWidget(self.btn_start)
 
         self.btn_cancel = QPushButton("取消")
+        self.btn_cancel.setProperty("class", "DangerBtn")
         self.btn_cancel.setEnabled(False)
-        self.btn_cancel.setIcon(self._icon("square.svg"))
+        self.btn_cancel.setIcon(self._icon("square.svg", "#DC2626"))
         self.btn_cancel.setIconSize(QSize(14, 14))
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setStyleSheet(
-            "QPushButton { background: #262833; border: 1px solid #3e4251; border-radius: 6px; "
-            "color: #e2e8f0; padding: 8px 18px; font-size: 13px; font-weight: 500; }"
-            "QPushButton:hover { background: #3b1d22; border-color: #ef4444; color: #ef4444; }"
-            "QPushButton:disabled { background: #1c1d24; color: #475569; border-color: #262833; }"
-        )
         self.btn_cancel.clicked.connect(self._on_cancel_export)
         btn_row.addWidget(self.btn_cancel)
 
         self.btn_open_folder = QPushButton("打开输出文件夹")
-        self.btn_open_folder.setIcon(self._icon("folder-open.svg"))
+        self.btn_open_folder.setIcon(self._icon("folder-open.svg", "#374151"))
         self.btn_open_folder.setIconSize(QSize(15, 15))
         self.btn_open_folder.setCursor(Qt.PointingHandCursor)
-        self.btn_open_folder.setStyleSheet(
-            "QPushButton { background: #262833; border: 1px solid #3e4251; border-radius: 6px; "
-            "color: #e2e8f0; padding: 8px 16px; font-size: 12px; font-weight: 500; }"
-            "QPushButton:hover { background: #323544; border-color: #6366f1; }"
-        )
         self.btn_open_folder.clicked.connect(self._on_open_output_folder)
         btn_row.addWidget(self.btn_open_folder)
 
+        btn_row.addStretch()
+        vbox.addLayout(btn_row)
+
+        # Output Directory Row
+        dir_row = QHBoxLayout()
+        dir_row.setSpacing(8)
+
         self.chk_out_same_dir = QCheckBox("输出到视频所在文件夹")
         self.chk_out_same_dir.setChecked(False)
-        self.chk_out_same_dir.setStyleSheet("color: #94a3b8; font-size: 12px;")
-        btn_row.addWidget(self.chk_out_same_dir)
+        dir_row.addWidget(self.chk_out_same_dir)
 
-        btn_row.addStretch()
-
-        # Output Dir Selector
+        dir_row.addSpacing(8)
         lbl_dir = QLabel("输出目录:")
-        lbl_dir.setStyleSheet("color: #64748b; font-size: 11px;")
-        btn_row.addWidget(lbl_dir)
+        lbl_dir.setStyleSheet("color: #6B7280; font-size: 11.5px;")
+        dir_row.addWidget(lbl_dir)
 
         self.txt_out_dir = QLineEdit(str(self.output_dir))
         self.txt_out_dir.setReadOnly(True)
-        self.txt_out_dir.setMaximumWidth(180)
-        self.txt_out_dir.setStyleSheet(
-            "background: #111216; border: 1px solid #2d303e; border-radius: 4px; "
-            "color: #94a3b8; padding: 4px 6px; font-size: 11px;"
-        )
-        btn_row.addWidget(self.txt_out_dir)
+        dir_row.addWidget(self.txt_out_dir, stretch=1)
 
         btn_browse = QPushButton("浏览...")
-        btn_browse.setStyleSheet(
-            "QPushButton { background: #22242f; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #cbd5e1; padding: 4px 8px; font-size: 11px; }"
-            "QPushButton:hover { background: #2d3140; }"
-        )
+        btn_browse.setCursor(Qt.PointingHandCursor)
         btn_browse.clicked.connect(self._on_browse_output_dir)
-        btn_row.addWidget(btn_browse)
+        dir_row.addWidget(btn_browse)
 
-        vbox.addLayout(btn_row)
+        vbox.addLayout(dir_row)
         return card
 
     def _create_preview_panel(self) -> QFrame:
         card = QFrame()
-        card.setObjectName("PreviewPanel")
-        card.setStyleSheet(
-            "QFrame#PreviewPanel {"
-            "  background: #15161b; border: 1px solid #232530; border-radius: 8px; padding: 12px;"
-            "}"
-        )
+        card.setProperty("class", "CardFrame")
+        apply_card_shadow(card)
         vbox = QVBoxLayout(card)
-        vbox.setContentsMargins(12, 10, 12, 10)
-        vbox.setSpacing(10)
+        vbox.setContentsMargins(18, 16, 18, 16)
+        vbox.setSpacing(12)
 
         # Header with Palette Icon
         hdr = QHBoxLayout()
         p_icon = QLabel()
-        p_icon.setPixmap(self._icon("palette.svg").pixmap(QSize(18, 18)))
+        p_icon.setPixmap(tinted_pixmap(self.icons_dir, "palette.svg", "#007AFF", 18))
         hdr.addWidget(p_icon)
 
         p_title = QLabel("调色预览与监视器")
-        p_title.setStyleSheet("font-size: 14px; font-weight: 700; color: #f1f5f9;")
+        p_title.setProperty("class", "SectionTitle")
         hdr.addWidget(p_title)
         hdr.addStretch()
 
@@ -600,10 +600,7 @@ class ColorMatrixPage(QWidget):
         for key, name, _ in COLOR_PRESETS:
             self.cmb_preview_color.addItem(name, key)
         self.cmb_preview_color.setCurrentIndex(1)  # Default '红'
-        self.cmb_preview_color.setStyleSheet(
-            "QComboBox { background: #1e2029; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #f1f5f9; padding: 3px 8px; font-size: 12px; }"
-        )
+        self.cmb_preview_color.setMinimumWidth(86)
         self.cmb_preview_color.currentIndexChanged.connect(self._on_preview_color_combo_changed)
         hdr.addWidget(self.cmb_preview_color)
 
@@ -613,10 +610,7 @@ class ColorMatrixPage(QWidget):
         self.cmb_preview_aspect = QComboBox()
         self.cmb_preview_aspect.addItem("横板 16:9", "landscape")
         self.cmb_preview_aspect.addItem("竖版 9:16", "portrait")
-        self.cmb_preview_aspect.setStyleSheet(
-            "QComboBox { background: #1e2029; border: 1px solid #363a4d; border-radius: 4px; "
-            "color: #f1f5f9; padding: 3px 8px; font-size: 12px; }"
-        )
+        self.cmb_preview_aspect.setMinimumWidth(110)
         self.cmb_preview_aspect.currentIndexChanged.connect(self._on_preview_aspect_changed)
         hdr.addWidget(self.cmb_preview_aspect)
 
@@ -627,25 +621,20 @@ class ColorMatrixPage(QWidget):
         self.slider_time = QSlider(Qt.Horizontal)
         self.slider_time.setRange(0, 1000)
         self.slider_time.setValue(0)
-        self.slider_time.setStyleSheet(
-            "QSlider::groove:horizontal { height: 4px; background: #334155; border-radius: 2px; }"
-            "QSlider::sub-page:horizontal { background: #38bdf8; border-radius: 2px; }"
-            "QSlider::handle:horizontal { background: #ffffff; width: 12px; margin: -4px 0; border-radius: 6px; }"
-        )
         self.slider_time.valueChanged.connect(self._on_preview_time_slider_changed)
         time_row.addWidget(self.slider_time, stretch=1)
 
         self.lbl_time_str = QLabel("00:00 / 00:00")
-        self.lbl_time_str.setStyleSheet("color: #94a3b8; font-size: 11px; min-width: 85px;")
+        self.lbl_time_str.setStyleSheet("color: #6B7280; font-size: 11.5px; min-width: 85px;")
         time_row.addWidget(self.lbl_time_str)
         vbox.addLayout(time_row)
 
-        # Preview Video Screen (Clickable to cycle colors)
+        # Preview Video Screen (Dark cinema viewport inside light Bento card)
         self.lbl_screen = ClickablePreviewLabel()
         self.lbl_screen.setAlignment(Qt.AlignCenter)
         self.lbl_screen.setMinimumSize(320, 240)
         self.lbl_screen.setStyleSheet(
-            "background: #090a0d; border: 1px solid #1f212a; border-radius: 6px;"
+            "background: #111827; color: #9CA3AF; border: 1px solid #E5E7EB; border-radius: 14px;"
         )
         self.lbl_screen.clicked.connect(self._on_cycle_preview_color)
         self.lbl_screen.setText("暂无视频画面\n(拖入视频即可实时查看 60fps 调色效果)")
@@ -653,11 +642,11 @@ class ColorMatrixPage(QWidget):
 
         # Bottom Hint & Micro Inspector
         self.lbl_preview_badge_info = QLabel("预览: 红 强度 60%")
-        self.lbl_preview_badge_info.setStyleSheet("color: #a5b4fc; font-size: 12px; font-weight: 600;")
+        self.lbl_preview_badge_info.setStyleSheet("color: #007AFF; font-size: 12.5px; font-weight: 700;")
         vbox.addWidget(self.lbl_preview_badge_info)
 
         lbl_hint = QLabel("提示: 拖动强度滑块实时查看调色效果 · 点击画面可循环切换预览颜色")
-        lbl_hint.setStyleSheet("color: #64748b; font-size: 11px;")
+        lbl_hint.setStyleSheet("color: #6B7280; font-size: 11.5px;")
         vbox.addWidget(lbl_hint)
 
         return card
@@ -799,6 +788,7 @@ class ColorMatrixPage(QWidget):
             self.slider_time.setValue(0)
             self._refresh_preview_frame()
             self._refresh_table()
+            self._update_speed_hint()
 
     # -------------------------------------------------------------
     # Live Preview & WYSIWYG Simulation
@@ -1008,6 +998,68 @@ class ColorMatrixPage(QWidget):
         badge_status = "有角标" if (badge_on and badge_p) else "无角标"
         self.lbl_preview_badge_info.setText(f"预览: {color_label} 强度 {int(st * 100)}% · {aspect_label} · {badge_status}")
 
+    def _get_selected_bitrate(self) -> str:
+        """Returns the effective bitrate setting string (e.g. 'auto', '6M', '12.5M')."""
+        mode = self.cmb_bitrate.currentData() or DEFAULT_MATRIX_BITRATE
+        if mode == "custom":
+            val = self.spin_custom_bitrate.value()
+            if abs(val - round(val)) < 1e-6:
+                return f"{int(round(val))}M"
+            return f"{val:.1f}M"
+        return str(mode)
+
+    def _get_selected_bitrate_label(self) -> str:
+        mode = self.cmb_bitrate.currentData() or DEFAULT_MATRIX_BITRATE
+        if mode == "auto":
+            return "跟随原视频(保底6M)"
+        return self._get_selected_bitrate()
+
+    def _on_bitrate_changed(self, idx: int):
+        mode = str(self.cmb_bitrate.currentData() or DEFAULT_MATRIX_BITRATE)
+        self.spin_custom_bitrate.setVisible(mode == "custom")
+        try:
+            self.prefs_store.save_color_matrix_prefs({"video_bitrate_mode": mode})
+        except Exception as exc:
+            logger.debug(f"保存码率偏好失败: {exc}")
+        self._update_target_summary()
+
+    def _on_custom_bitrate_changed(self, val: float):
+        try:
+            self.prefs_store.save_color_matrix_prefs({"custom_bitrate_mbps": round(float(val), 1)})
+        except Exception as exc:
+            logger.debug(f"保存自定义码率偏好失败: {exc}")
+        self._update_target_summary()
+
+    def _on_speed_changed(self, val: float):
+        sp = clamp_speed(val)
+        try:
+            self.prefs_store.save_color_matrix_prefs({"video_speed": round(sp, 2)})
+        except Exception as exc:
+            logger.debug(f"保存变速偏好失败: {exc}")
+        self._update_speed_hint()
+        self._update_target_summary()
+
+    def _on_pitch_shift_changed(self, state: int):
+        try:
+            self.prefs_store.save_color_matrix_prefs({"audio_pitch_shift": self.chk_pitch_shift.isChecked()})
+        except Exception as exc:
+            logger.debug(f"保存声音变调偏好失败: {exc}")
+        self._update_target_summary()
+
+    def _update_speed_hint(self):
+        sp = clamp_speed(self.spin_speed.value())
+        if abs(sp - 1.0) <= 0.001:
+            self.lbl_speed_hint.setText("原速")
+            return
+        dur = self.preview_engine._duration_sec
+        if dur and dur > 0:
+            new_dur = dur / sp
+            mins = int(new_dur // 60)
+            secs = int(new_dur % 60)
+            self.lbl_speed_hint.setText(f"变速后约 {mins:02d}:{secs:02d}")
+        else:
+            self.lbl_speed_hint.setText(f"{sp:g}x 倍速")
+
     def _update_target_summary(self):
         selected_colors = [k for k, chk in self.color_checkboxes.items() if chk.isChecked()]
         layouts = []
@@ -1020,12 +1072,15 @@ class ColorMatrixPage(QWidget):
 
         copies = self.spin_copies.value()
         badge_str = " + 角标" if self.chk_badge.isChecked() else ""
+        bitrate_str = self._get_selected_bitrate_label()
+        sp = clamp_speed(self.spin_speed.value())
+        speed_str = f" · {sp:g}x变速" if abs(sp - 1.0) > 0.001 else ""
         units_per_video = len(selected_colors) * len(layouts) * copies
 
         color_str = "、".join([f"{name}×{copies}" for k, name, _ in COLOR_PRESETS if k in selected_colors])
         layout_str = "、".join(layouts)
 
-        msg = f"将生成 {units_per_video} 个视频（{layout_str}{badge_str}）：{color_str}"
+        msg = f"将生成 {units_per_video} 个视频（{layout_str}{badge_str} · 码率 {bitrate_str}{speed_str}）：{color_str}"
         self.lbl_summary_statement.setText(msg)
 
     # -------------------------------------------------------------
@@ -1064,6 +1119,9 @@ class ColorMatrixPage(QWidget):
             landscape_badge_path=self.landscape_badge_path if self.chk_badge.isChecked() else None,
             portrait_badge_path=self.portrait_badge_path if self.chk_badge.isChecked() else None,
             copies_per_color=self.spin_copies.value(),
+            video_bitrate=self._get_selected_bitrate(),
+            speed=clamp_speed(self.spin_speed.value()),
+            audio_pitch_shift=self.chk_pitch_shift.isChecked(),
             output_dir=out_dir,
             max_concurrent_nvenc=2,
         )

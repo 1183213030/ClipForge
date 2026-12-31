@@ -15,7 +15,13 @@ import uuid
 
 from app.core.media_scanner import calculate_file_sha256
 from app.core.randomizer import TimelinePlan, TimelineSegment
-from app.core.subtitle_processor import SubtitleConfig, SubtitlePosition
+from app.core.subtitle_processor import (
+    SubtitleConfig,
+    SubtitlePosition,
+    CUSTOM_STYLE_PRESET_KEY,
+    get_subtitle_style_preset,
+    infer_preset_key_from_style,
+)
 from app.core.video_processor import ExportOptions
 from app.utils.path_utils import normalize_path, ensure_dir
 
@@ -91,6 +97,9 @@ class RenderSettings:
     outline_width: int = 2
     primary_color: str = "&H00FFFFFF"
     outline_color: str = "&H00000000"
+    shadow: int = 0
+    bold: bool = False
+    style_preset: str = "white_black_classic"
     subtitle_position: str = "center"  # "center", "bottom", "top"
     margin_v: int = 100
     margin_l: int = 60
@@ -393,6 +402,58 @@ class EditProject:
             self.render_settings.font_name = font_name
             self._touch()
 
+    def set_subtitle_style(
+        self,
+        style_preset: Optional[str] = None,
+        primary_color: Optional[str] = None,
+        outline_color: Optional[str] = None,
+        outline_width: Optional[int] = None,
+        shadow: Optional[int] = None,
+        bold: Optional[bool] = None,
+    ):
+        """
+        Updates subtitle style preset and/or individual style attributes and touches updated_at.
+        """
+        changed = False
+        if style_preset is not None and style_preset != CUSTOM_STYLE_PRESET_KEY:
+            preset = get_subtitle_style_preset(style_preset)
+            if self.render_settings.style_preset != preset.key:
+                self.render_settings.style_preset = preset.key
+                changed = True
+            target_primary = primary_color if primary_color is not None else preset.primary_color
+            target_outline = outline_color if outline_color is not None else preset.outline_color
+            target_width = int(outline_width) if outline_width is not None else preset.outline_width
+            target_shadow = int(shadow) if shadow is not None else preset.shadow
+            target_bold = bool(bold) if bold is not None else preset.bold
+        else:
+            if style_preset == CUSTOM_STYLE_PRESET_KEY and self.render_settings.style_preset != CUSTOM_STYLE_PRESET_KEY:
+                self.render_settings.style_preset = CUSTOM_STYLE_PRESET_KEY
+                changed = True
+            target_primary = primary_color if primary_color is not None else self.render_settings.primary_color
+            target_outline = outline_color if outline_color is not None else self.render_settings.outline_color
+            target_width = int(outline_width) if outline_width is not None else self.render_settings.outline_width
+            target_shadow = int(shadow) if shadow is not None else self.render_settings.shadow
+            target_bold = bool(bold) if bold is not None else self.render_settings.bold
+
+        if self.render_settings.primary_color != target_primary:
+            self.render_settings.primary_color = target_primary
+            changed = True
+        if self.render_settings.outline_color != target_outline:
+            self.render_settings.outline_color = target_outline
+            changed = True
+        if self.render_settings.outline_width != target_width:
+            self.render_settings.outline_width = max(0, min(8, target_width))
+            changed = True
+        if self.render_settings.shadow != target_shadow:
+            self.render_settings.shadow = max(0, min(4, target_shadow))
+            changed = True
+        if self.render_settings.bold != target_bold:
+            self.render_settings.bold = target_bold
+            changed = True
+
+        if changed:
+            self._touch()
+
     def add_export_history(self, output_path: str, status: str, elapsed: float, error: Optional[str] = None):
         """Appends an export record with auto-incremented version number."""
         next_ver = len(self.export_history) + 1
@@ -583,6 +644,14 @@ class EditProject:
             for i, sub in enumerate(subtitle_track_d)
         ]
 
+        loaded_primary = str(render_d.get("primary_color", "&H00FFFFFF"))
+        loaded_outline = str(render_d.get("outline_color", "&H00000000"))
+        loaded_shadow = int(render_d.get("shadow", 1))
+        loaded_bold = bool(render_d.get("bold", False))
+        loaded_preset = render_d.get("style_preset") or infer_preset_key_from_style(
+            loaded_primary, loaded_outline, loaded_shadow, loaded_bold
+        )
+
         render_settings = RenderSettings(
             output_width=int(render_d.get("output_width", 1080)),
             output_height=int(render_d.get("output_height", 1920)),
@@ -593,8 +662,11 @@ class EditProject:
             font_name=str(render_d.get("font_name", "Microsoft YaHei")),
             font_size=int(render_d.get("font_size", 16)),
             outline_width=int(render_d.get("outline_width", 2)),
-            primary_color=str(render_d.get("primary_color", "&H00FFFFFF")),
-            outline_color=str(render_d.get("outline_color", "&H00000000")),
+            primary_color=loaded_primary,
+            outline_color=loaded_outline,
+            shadow=loaded_shadow,
+            bold=loaded_bold,
+            style_preset=str(loaded_preset),
             subtitle_position=str(render_d.get("subtitle_position", "center")),
             margin_v=int(render_d.get("margin_v", 100)),
             margin_l=int(render_d.get("margin_l", 60)),
@@ -673,6 +745,9 @@ class EditProject:
             primary_color=rs.primary_color,
             outline_color=rs.outline_color,
             outline_width=rs.outline_width,
+            shadow=rs.shadow,
+            bold=rs.bold,
+            style_preset=rs.style_preset,
             position=pos_enum,
             margin_v=rs.margin_v,
             margin_l=rs.margin_l,

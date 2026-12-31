@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.novel_task import NovelTaskItem, NovelBatchMatcher
+from app.ui.ui_helpers import tinted_icon
 from app.utils.path_utils import normalize_path
 
 
@@ -44,28 +45,21 @@ class NovelBatchWidget(QFrame):
         act_row.setSpacing(8)
 
         self.btn_scan_folder = QPushButton("目录自动配对")
-        scan_icon = self.icons_dir / "folder-open.svg"
-        if scan_icon.is_file():
-            self.btn_scan_folder.setIcon(QIcon(str(scan_icon)))
+        self.btn_scan_folder.setIcon(tinted_icon(self.icons_dir, "folder-open.svg", "#374151", 15))
         self.btn_scan_folder.setToolTip("选择包含小说配音与同名SRT字幕的文件夹，系统将自动识别配对")
         self.btn_scan_folder.clicked.connect(self._scan_folder_pairing)
 
         self.btn_add_files = QPushButton("多选文件配对")
-        plus_icon = self.icons_dir / "plus.svg"
-        if plus_icon.is_file():
-            self.btn_add_files.setIcon(QIcon(str(plus_icon)))
+        self.btn_add_files.setIcon(tinted_icon(self.icons_dir, "plus.svg", "#374151", 15))
         self.btn_add_files.setToolTip("多选添加多个配音音频文件，并可选择匹配的SRT字幕文件")
         self.btn_add_files.clicked.connect(self._multi_select_pairing)
 
         self.btn_add_single = QPushButton("添加单篇")
-        if plus_icon.is_file():
-            self.btn_add_single.setIcon(QIcon(str(plus_icon)))
+        self.btn_add_single.setIcon(tinted_icon(self.icons_dir, "plus.svg", "#374151", 15))
         self.btn_add_single.clicked.connect(self._add_single_novel)
 
         self.btn_clear_all = QPushButton("清空")
-        trash_icon = self.icons_dir / "trash-2.svg"
-        if trash_icon.is_file():
-            self.btn_clear_all.setIcon(QIcon(str(trash_icon)))
+        self.btn_clear_all.setIcon(tinted_icon(self.icons_dir, "trash-2.svg", "#DC2626", 15))
         self.btn_clear_all.clicked.connect(self._clear_all_tasks)
 
         act_row.addWidget(self.btn_scan_folder)
@@ -79,19 +73,23 @@ class NovelBatchWidget(QFrame):
         self.table = QTableWidget()
         self.table.setColumnCount(6)
         self.table.setHorizontalHeaderLabels([
-            "#", "小说标题 / 导出前缀", "配音音频 (时长)", "字幕文件", "生成版本", "操作"
+            "#", "小说标题", "配音音频", "字幕文件", "生成版本", "操作"
         ])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 38)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
+        self.table.setColumnWidth(4, 100)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Fixed)
+        self.table.setColumnWidth(5, 52)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(42)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setMinimumHeight(150)
-        self.table.setMaximumHeight(260)
+        self.table.setMinimumHeight(200)
+        self.table.setMaximumHeight(320)
         self.table.cellChanged.connect(self._on_cell_changed)
         layout.addWidget(self.table)
 
@@ -99,7 +97,6 @@ class NovelBatchWidget(QFrame):
         summary_row = QHBoxLayout()
         self.lbl_summary = QLabel("共 0 本小说任务 · 预计导出 0 个视频")
         self.lbl_summary.setProperty("class", "SubText")
-        self.lbl_summary.setStyleSheet("font-size: 12px; color: #94a3b8;")
 
         summary_row.addWidget(self.lbl_summary)
         summary_row.addStretch()
@@ -161,9 +158,11 @@ class NovelBatchWidget(QFrame):
 
             # 4. Export Count (SpinBox)
             spin_box = QSpinBox()
-            spin_box.setRange(1, 20)
+            spin_box.setRange(1, 50)
             spin_box.setValue(max(1, item.export_count))
-            spin_box.setFixedWidth(65)
+            spin_box.setAlignment(Qt.AlignCenter)
+            spin_box.setMinimumWidth(88)
+            spin_box.setFixedHeight(30)
             spin_box.valueChanged.connect(
                 lambda val, r=row: self._on_count_changed(r, val)
             )
@@ -171,11 +170,9 @@ class NovelBatchWidget(QFrame):
 
             # 5. Remove button
             btn_del = QPushButton()
-            trash_icon = self.icons_dir / "trash-2.svg"
-            if trash_icon.is_file():
-                btn_del.setIcon(QIcon(str(trash_icon)))
+            btn_del.setIcon(tinted_icon(self.icons_dir, "trash-2.svg", "#DC2626", 14))
             btn_del.setToolTip("移除此任务")
-            btn_del.setFixedSize(28, 24)
+            btn_del.setFixedSize(34, 28)
             btn_del.setProperty("class", "DangerBtn")
             btn_del.clicked.connect(lambda _, r=row: self._remove_task(r))
             self.table.setCellWidget(row, 5, btn_del)

@@ -15,7 +15,14 @@ import subprocess
 import sys
 from typing import Callable, Optional
 
-from app.core.hw_encoder import get_best_hardware_encoder, CPU_FAST_PROFILE, EncoderProfile
+from app.core.hw_encoder import (
+    get_best_hardware_encoder,
+    CPU_FAST_PROFILE,
+    EncoderProfile,
+    build_video_encode_args,
+    parse_bitrate_to_kbps,
+)
+from app.core.media_probe import probe_media
 from app.utils.ffmpeg_utils import get_ffmpeg_path, get_ffprobe_path
 from app.utils.path_utils import normalize_path
 
@@ -34,6 +41,24 @@ COLOR_PRESETS = [
 ]
 
 
+# Standard Bitrate Presets Supported by Color Matrix
+BITRATE_PRESETS = [
+    ("auto", "跟随原视频码率 (保底 6M)"),
+    ("4M", "4 Mbps (体积紧凑)"),
+    ("6M", "6 Mbps (高清推荐)"),
+    ("8M", "8 Mbps (超清高保真)"),
+    ("10M", "10 Mbps (极致画质)"),
+    ("15M", "15 Mbps (高码率母带)"),
+    ("20M", "20 Mbps (发烧级码率)"),
+    ("custom", "自定义码率..."),
+]
+
+DEFAULT_MATRIX_BITRATE = "6M"
+DEFAULT_MATRIX_SPEED = 1.0
+MIN_MATRIX_SPEED = 0.5
+MAX_MATRIX_SPEED = 4.0
+
+
 @dataclass
 class ColorMatrixConfig:
     """User configuration for a matrix generation job."""
@@ -48,6 +73,9 @@ class ColorMatrixConfig:
     landscape_badge_path: Optional[Path] = None
     portrait_badge_path: Optional[Path] = None
     copies_per_color: int = 1       # Output count per color
+    video_bitrate: str = DEFAULT_MATRIX_BITRATE  # "auto" | "4M" | "6M" | "8M" | ... | custom e.g. "12.5M"
+    speed: float = DEFAULT_MATRIX_SPEED          # 0.5x - 4.0x (1.0 = normal speed)
+    audio_pitch_shift: bool = False              # False = keep pitch (atempo), True = shift pitch (asetrate)
     output_dir: Optional[Path] = None
     max_concurrent_nvenc: int = 2   # Safe limit for GTX 1650 SUPER
 
@@ -65,6 +93,84 @@ class MatrixTaskUnit:
     badge_image_path: Optional[Path] = None
     enable_fingerprint: bool = True
     copy_index: int = 1
+    video_bitrate: str = DEFAULT_MATRIX_BITRATE
+    speed: float = DEFAULT_MATRIX_SPEED
+    audio_pitch_shift: bool = False
+
+
+def clamp_speed(speed: float) -> float:
+    """Clamps playback speed into the supported [MIN_MATRIX_SPEED, MAX_MATRIX_SPEED] range."""
+    try:
+        val = float(speed)
+    except (TypeError, ValueError):
+        return DEFAULT_MATRIX_SPEED
+    return max(MIN_MATRIX_SPEED, min(MAX_MATRIX_SPEED, val))
+
+
+def build_video_speed_filter(speed: float, target_fps: int = 30) -> str:
+    """
+    Builds the FFmpeg video PTS speed filter; returns empty string for 1.0x.
+    Appends standard CFR `fps` normalization so hardware encoders (QSV/NVENC/AMF/MF)
+    never reject fractional frame rates produced by `setpts`.
+    """
+    sp = clamp_speed(speed)
+    if abs(sp - 1.0) <= 0.001:
+        return ""
+    return f"setpts=PTS/{sp:.4f},fps={target_fps}"
+
+
+def build_audio_speed_filter(speed: float, pitch_shift: bool = False) -> str:
+    """
+    Builds the FFmpeg audio speed filter; returns empty string for 1.0x.
+    - pitch_shift=False: chains `atempo` stages (each in [0.5, 2.0]) to preserve original pitch.
+    - pitch_shift=True: normalizes to 44.1kHz then scales sample rate via `asetrate` so pitch shifts naturally.
+    """
+    sp = clamp_speed(speed)
+    if abs(sp - 1.0) <= 0.001:
+        return ""
+
+    if pitch_shift:
+        shifted_rate = int(round(44100 * sp))
+        return f"aresample=44100,asetrate={shifted_rate},aresample=44100"
+
+    # Chain atempo filters within [0.5, 2.0] for full FFmpeg version compatibility
+    factors: list[float] = []
+    remaining = sp
+    while remaining > 2.0 + 1e-6:
+        factors.append(2.0)
+        remaining /= 2.0
+    while remaining < 0.5 - 1e-6:
+        factors.append(0.5)
+        remaining /= 0.5
+    factors.append(remaining)
+    return ",".join(f"atempo={f:.4f}" for f in factors)
+
+
+def resolve_effective_bitrate(
+    video_bitrate: str,
+    source_path: Optional[Path] = None,
+    min_auto_kbps: int = 6000,
+) -> str:
+    """
+    Resolves the concrete FFmpeg target bitrate string (e.g. "6000k").
+    When video_bitrate is "auto", probes source_path and preserves at least
+    the source bitrate (with a floor of min_auto_kbps to avoid blurry output).
+    """
+    mode = (video_bitrate or "").strip().lower()
+    if not mode or mode == "auto":
+        src_kbps = 0
+        if source_path and Path(source_path).is_file():
+            try:
+                meta = probe_media(source_path)
+                if meta.bitrate > 0:
+                    src_kbps = int(round(meta.bitrate / 1000.0))
+            except Exception as exc:
+                logger.debug(f"探测原视频码率失败，将使用默认保底码率: {exc}")
+        target_kbps = max(min_auto_kbps, min(50000, src_kbps))
+        return f"{target_kbps}k"
+
+    kbps = parse_bitrate_to_kbps(video_bitrate, default_kbps=min_auto_kbps)
+    return f"{kbps}k"
 
 
 def get_default_badge_path(layout: str) -> Optional[Path]:
@@ -203,6 +309,11 @@ def assemble_filter_chain(task: MatrixTaskUnit) -> str:
         if badge_filt:
             filters.append(badge_filt)
 
+    # 5. Video speed adjustment (setpts)
+    speed_filt = build_video_speed_filter(task.speed)
+    if speed_filt:
+        filters.append(speed_filt)
+
     # Standardize pixel format for H.264 compatibility
     filters.append("format=yuv420p")
     return ",".join(filters)
@@ -220,24 +331,18 @@ class ColorMatrixProcessor:
         else:
             self.encoder_profile = get_best_hardware_encoder(self.ffmpeg_path) or CPU_FAST_PROFILE
 
-    def render_unit(
-        self,
-        task: MatrixTaskUnit,
-        progress_callback: Optional[Callable[[float], None]] = None,
-        duration_sec: Optional[float] = None,
-        cancel_check: Optional[Callable[[], bool]] = None
-    ) -> bool:
-        """
-        Renders a single MatrixTaskUnit to its destination file.
-        Returns True on success, False otherwise.
-        """
-        task.output_path.parent.mkdir(parents=True, exist_ok=True)
-
+    def build_ffmpeg_command(self, task: MatrixTaskUnit) -> tuple[list[str], str]:
+        """Builds the complete FFmpeg command and returns (cmd, effective_bitrate)."""
         has_badge_img = bool(
             task.add_badge
             and task.badge_image_path
             and Path(task.badge_image_path).is_file()
         )
+
+        effective_bitrate = resolve_effective_bitrate(task.video_bitrate, task.source_path)
+        encode_args = build_video_encode_args(self.encoder_profile, effective_bitrate)
+        video_speed_f = build_video_speed_filter(task.speed)
+        audio_speed_f = build_audio_speed_filter(task.speed, pitch_shift=task.audio_pitch_shift)
 
         if has_badge_img:
             # Multi-input filter_complex: Input 0 = Video, Input 1 = Watermark PNG (RGBA)
@@ -250,6 +355,8 @@ class ColorMatrixProcessor:
             layout_f = build_layout_filter(task.layout)
             if layout_f:
                 base_filters.append(layout_f)
+            if video_speed_f:
+                base_filters.append(video_speed_f)
 
             base_chain = ",".join(base_filters) if base_filters else "null"
 
@@ -284,7 +391,6 @@ class ColorMatrixProcessor:
                 "-filter_complex", filter_complex,
                 "-map", "[outv]",
                 "-map", "0:a?",
-                "-c:v", self.encoder_profile.codec,
             ]
         else:
             # Single-input filter chain (text badge or no badge)
@@ -297,27 +403,51 @@ class ColorMatrixProcessor:
                 "-stats",
                 "-i", str(task.source_path),
                 "-vf", vf_chain,
-                "-c:v", self.encoder_profile.codec,
             ]
 
-        # Add hardware or CPU encoder optimization arguments
-        cmd.extend(self.encoder_profile.extra_args)
+        # Add hardware or CPU encoder + explicit bitrate/VBR arguments
+        cmd.extend(encode_args)
 
-        # Audio stream copy for maximum speed and 0 loss
-        cmd.extend(["-c:a", "copy"])
+        # Audio handling: re-encode with speed filter when speed != 1.0, otherwise lossless stream copy
+        if audio_speed_f:
+            cmd.extend(["-af", audio_speed_f, "-c:a", "aac", "-b:a", "192k"])
+        else:
+            cmd.extend(["-c:a", "copy"])
+
+        cmd.extend(["-movflags", "+faststart"])
 
         # Strip metadata for clean fingerprint
         if task.enable_fingerprint:
             cmd.extend(["-map_metadata", "-1"])
 
         cmd.append(str(task.output_path))
+        return cmd, effective_bitrate
+
+    def render_unit(
+        self,
+        task: MatrixTaskUnit,
+        progress_callback: Optional[Callable[[float], None]] = None,
+        duration_sec: Optional[float] = None,
+        cancel_check: Optional[Callable[[], bool]] = None
+    ) -> bool:
+        """
+        Renders a single MatrixTaskUnit to its destination file.
+        Returns True on success, False otherwise.
+        """
+        task.output_path.parent.mkdir(parents=True, exist_ok=True)
+        cmd, effective_bitrate = self.build_ffmpeg_command(task)
+        eff_speed = clamp_speed(task.speed)
+        expected_duration = (duration_sec / eff_speed) if (duration_sec and duration_sec > 0) else duration_sec
 
         startupinfo = None
         if os.name == "nt":
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
 
-        logger.info(f"Rendering {task.output_path.name} with {self.encoder_profile.display_name}")
+        logger.info(
+            f"Rendering {task.output_path.name} with {self.encoder_profile.display_name} "
+            f"(bitrate={effective_bitrate}, speed={eff_speed:.2f}x)"
+        )
         try:
             process = subprocess.Popen(
                 cmd,
@@ -345,12 +475,12 @@ class ColorMatrixProcessor:
                 if not line and process.poll() is not None:
                     break
 
-                if duration_sec and duration_sec > 0 and progress_callback:
+                if expected_duration and expected_duration > 0 and progress_callback:
                     match = time_regex.search(line)
                     if match:
                         hours, mins, secs = match.groups()
                         cur_sec = int(hours) * 3600 + int(mins) * 60 + float(secs)
-                        progress = min(0.99, cur_sec / duration_sec)
+                        progress = min(0.99, cur_sec / expected_duration)
                         progress_callback(progress)
 
             ret = process.wait()

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.edit_project import EditProject, MIN_SEGMENT_DURATION
+from app.ui.ui_helpers import tinted_icon
 
 
 class SegmentItemWidget(QFrame):
@@ -34,16 +35,17 @@ class SegmentItemWidget(QFrame):
         self.is_tail = is_tail
         self.icons_dir = icons_dir
 
-        self.setProperty("class", "CardFrame")
+        self.setProperty("class", "SubCardFrame")
         self.setStyleSheet("""
-            QFrame.CardFrame {
-                background-color: #12141a;
-                border: 1px solid #1e222d;
-                border-radius: 6px;
-                padding: 6px;
+            QFrame.SubCardFrame {
+                background-color: #F6F7FA;
+                border: 1px solid #EAECEF;
+                border-radius: 10px;
+                padding: 4px;
             }
-            QFrame.CardFrame:hover {
-                border-color: #3b82f6;
+            QFrame.SubCardFrame:hover {
+                border-color: #007AFF;
+                background-color: #F0F6FF;
             }
         """)
 
@@ -54,7 +56,7 @@ class SegmentItemWidget(QFrame):
         # Index Badge
         self.lbl_idx = QLabel(f"#{index + 1:02d}")
         self.lbl_idx.setStyleSheet(
-            "font-weight: 700; color: #3b82f6; font-size: 12px; font-family: monospace;"
+            "font-weight: 700; color: #007AFF; font-size: 12px; font-family: monospace;"
         )
         layout.addWidget(self.lbl_idx)
 
@@ -62,12 +64,12 @@ class SegmentItemWidget(QFrame):
         info_layout = QVBoxLayout()
         info_layout.setSpacing(2)
         self.lbl_name = QLabel(name)
-        self.lbl_name.setStyleSheet("color: #f1f5f9; font-size: 12px; font-weight: 500;")
+        self.lbl_name.setStyleSheet("color: #111827; font-size: 12px; font-weight: 600;")
         self.lbl_name.setToolTip(name)
 
         tag = " [尾段自适应]" if is_tail else ""
         self.lbl_tag = QLabel(f"时长{tag}:")
-        self.lbl_tag.setStyleSheet("color: #64748b; font-size: 11px;")
+        self.lbl_tag.setStyleSheet("color: #6B7280; font-size: 11px;")
 
         info_layout.addWidget(self.lbl_name)
         info_layout.addWidget(self.lbl_tag)
@@ -80,7 +82,7 @@ class SegmentItemWidget(QFrame):
         self.spin_dur.setDecimals(2)
         self.spin_dur.setValue(duration)
         self.spin_dur.setSuffix("s")
-        self.spin_dur.setFixedWidth(74)
+        self.spin_dur.setMinimumWidth(104)
         if is_tail:
             # Tail segment is dynamically balanced; show as read-only indicator
             self.spin_dur.setToolTip("尾部片段根据总音频时长自动平衡补全")
@@ -124,7 +126,8 @@ class SegmentItemWidget(QFrame):
     def _set_btn_icon(self, btn: QPushButton, icon_file: str, fallback_text: str):
         p = self.icons_dir / icon_file
         if p.is_file():
-            btn.setIcon(QIcon(str(p)))
+            color = "#DC2626" if "trash" in icon_file else "#374151"
+            btn.setIcon(tinted_icon(self.icons_dir, icon_file, color, 15))
             btn.setIconSize(QSize(14, 14))
         else:
             btn.setText(fallback_text)
@@ -156,9 +159,9 @@ class SegmentListWidget(QWidget):
         # Header with Summary
         hdr = QHBoxLayout()
         self.lbl_title = QLabel("视频轨道片段")
-        self.lbl_title.setStyleSheet("font-weight: 700; color: #f8fafc; font-size: 13px;")
+        self.lbl_title.setStyleSheet("font-weight: 700; color: #111827; font-size: 13.5px;")
         self.lbl_summary = QLabel("0 片段 · 0.0s")
-        self.lbl_summary.setStyleSheet("color: #64748b; font-size: 11px;")
+        self.lbl_summary.setStyleSheet("color: #6B7280; font-size: 11.5px;")
         hdr.addWidget(self.lbl_title)
         hdr.addStretch()
         hdr.addWidget(self.lbl_summary)
@@ -178,11 +181,9 @@ class SegmentListWidget(QWidget):
 
         # Bottom Add Button
         self.btn_add = QPushButton("添加素材片段")
-        self.btn_add.setMinimumHeight(32)
-        p = self.icons_dir / "plus.svg"
-        if p.is_file():
-            self.btn_add.setIcon(QIcon(str(p)))
-            self.btn_add.setIconSize(QSize(14, 14))
+        self.btn_add.setMinimumHeight(34)
+        self.btn_add.setIcon(tinted_icon(self.icons_dir, "plus.svg", "#007AFF", 15))
+        self.btn_add.setIconSize(QSize(14, 14))
         self.btn_add.clicked.connect(self._on_add_segment)
         layout.addWidget(self.btn_add)
 

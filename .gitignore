@@ -38,6 +38,7 @@ output/*
 !output/.gitkeep
 logs/*
 !logs/.gitkeep
+config/user_preferences.json
 
 # Large binaries (downloaded locally or packaged separately)
 bin/ffmpeg.exe

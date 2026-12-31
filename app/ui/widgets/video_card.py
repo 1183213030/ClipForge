@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from app.core.hw_encoder import EncoderProfile
 from app.core.subtitle_processor import SubtitleConfig
 from app.core.video_processor import ExportOptions
+from app.ui.ui_helpers import tinted_pixmap
 
 
 class VideoCardWidget(QFrame):
@@ -26,13 +27,14 @@ class VideoCardWidget(QFrame):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
         # Header
         header_layout = QHBoxLayout()
+        header_layout.setSpacing(8)
         icon_lbl = QLabel()
-        icon_lbl.setPixmap(QIcon(str(self.icons_dir / "film.svg")).pixmap(QSize(18, 18)))
+        icon_lbl.setPixmap(tinted_pixmap(self.icons_dir, "settings.svg", "#007AFF", 17))
         title_lbl = QLabel("视频规格与加速设置")
         title_lbl.setProperty("class", "SectionTitle")
         header_layout.addWidget(icon_lbl)
@@ -47,27 +49,27 @@ class VideoCardWidget(QFrame):
         # Specifications Grid
         grid = QGridLayout()
         grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(10)
 
         # Fixed specs
         grid.addWidget(QLabel("画面比例:"), 0, 0)
         lbl_ratio = QLabel("9:16 (竖屏)")
-        lbl_ratio.setStyleSheet("color: #60a5fa; font-weight: 600;")
+        lbl_ratio.setStyleSheet("color: #007AFF; font-weight: 600;")
         grid.addWidget(lbl_ratio, 0, 1)
 
         grid.addWidget(QLabel("目标分辨率:"), 0, 2)
         lbl_res = QLabel("1080 × 1920")
-        lbl_res.setStyleSheet("color: #e2e4ec;")
+        lbl_res.setStyleSheet("color: #111827; font-weight: 600;")
         grid.addWidget(lbl_res, 0, 3)
 
         grid.addWidget(QLabel("统一帧率:"), 1, 0)
         lbl_fps = QLabel("30.0 FPS")
-        lbl_fps.setStyleSheet("color: #e2e4ec;")
+        lbl_fps.setStyleSheet("color: #111827; font-weight: 600;")
         grid.addWidget(lbl_fps, 1, 1)
 
         grid.addWidget(QLabel("原视频声音:"), 1, 2)
         lbl_audio_mode = QLabel("彻底消除 (仅保留配音)")
-        lbl_audio_mode.setStyleSheet("color: #34d399;")
+        lbl_audio_mode.setStyleSheet("color: #059669; font-weight: 600;")
         grid.addWidget(lbl_audio_mode, 1, 3)
 
         # Bitrate row
@@ -95,7 +97,7 @@ class VideoCardWidget(QFrame):
         # Clip standardization cache toggle
         self.chk_clip_cache = QCheckBox("启用素材预标准化缓存 (多条混剪与 4K 显著提速)")
         self.chk_clip_cache.setChecked(True)
-        self.chk_clip_cache.setStyleSheet("color: #94a3b8; font-size: 12px;")
+        self.chk_clip_cache.setStyleSheet("color: #4B5563; font-size: 12px;")
         self.chk_clip_cache.setToolTip(
             "首次导出前一次性将源素材标准化为 1080x1920@30fps 中间缓存，后续多条视频与二次导出直接复用，避免重复 4K 软解与缩放"
         )

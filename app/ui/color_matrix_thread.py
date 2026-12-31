@@ -79,7 +79,9 @@ class ColorMatrixExportThread(QThread):
         encoder_profile = best_hw or CPU_FAST_PROFILE
 
         self.log_message.emit(
-            f"启动矩阵调色渲染管线，检测到编码器: {encoder_profile.display_name} (硬件加速: {encoder_profile.is_hardware})",
+            f"启动矩阵调色渲染管线，检测到编码器: {encoder_profile.display_name} "
+            f"(硬件加速: {encoder_profile.is_hardware}, 目标码率: {self.config.video_bitrate}, "
+            f"倍速: {self.config.speed:g}x)",
             "info",
         )
 
@@ -141,8 +143,9 @@ class ColorMatrixExportThread(QThread):
                     for copy_i in range(1, max(1, self.config.copies_per_color) + 1):
                         copy_suffix = f"_{copy_i:02d}" if self.config.copies_per_color > 1 else ""
                         badge_tag = "+角标" if self.config.add_badge else ""
+                        speed_tag = f"_{self.config.speed:g}x" if abs(self.config.speed - 1.0) > 0.001 else ""
                         stem = src_file.stem
-                        out_name = f"{stem}_{layout_label}_{color_label}{badge_tag}{copy_suffix}.mp4"
+                        out_name = f"{stem}_{layout_label}_{color_label}{badge_tag}{speed_tag}{copy_suffix}.mp4"
                         out_path = out_dir / out_name
 
                         unit = MatrixTaskUnit(
@@ -156,6 +159,9 @@ class ColorMatrixExportThread(QThread):
                             badge_image_path=badge_img,
                             enable_fingerprint=self.config.enable_fingerprint,
                             copy_index=copy_i,
+                            video_bitrate=self.config.video_bitrate,
+                            speed=self.config.speed,
+                            audio_pitch_shift=self.config.audio_pitch_shift,
                         )
                         units.append(unit)
 

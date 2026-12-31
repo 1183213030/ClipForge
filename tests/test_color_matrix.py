@@ -186,6 +186,139 @@ class TestColorMatrixEngine(unittest.TestCase):
             saved_l3, _ = svc2.get_default_badges()
             self.assertIsNone(saved_l3)
 
+    def test_bitrate_parsing_and_ffmpeg_command(self):
+        from app.core.hw_encoder import (
+            parse_bitrate_to_kbps,
+            build_video_encode_args,
+            EncoderProfile,
+            CPU_FAST_PROFILE,
+        )
+        from app.core.color_matrix_processor import (
+            ColorMatrixProcessor,
+            resolve_effective_bitrate,
+        )
+
+        self.assertEqual(parse_bitrate_to_kbps("6M"), 6000)
+        self.assertEqual(parse_bitrate_to_kbps("8.5M"), 8500)
+        self.assertEqual(parse_bitrate_to_kbps("4500k"), 4500)
+        self.assertEqual(parse_bitrate_to_kbps("12"), 12000)
+        self.assertEqual(parse_bitrate_to_kbps("invalid", default_kbps=6000), 6000)
+
+        self.assertEqual(resolve_effective_bitrate("8M"), "8000k")
+        self.assertEqual(resolve_effective_bitrate("12.5M"), "12500k")
+        self.assertEqual(resolve_effective_bitrate("auto", source_path=None), "6000k")
+
+        qsv = EncoderProfile(
+            codec="h264_qsv",
+            display_name="Intel QSV",
+            is_hardware=True,
+            extra_args=("-preset", "veryfast"),
+        )
+        args = build_video_encode_args(qsv, "8M")
+        self.assertIn("-b:v", args)
+        self.assertEqual(args[args.index("-b:v") + 1], "8000k")
+        self.assertIn("-maxrate", args)
+        self.assertEqual(args[args.index("-maxrate") + 1], "12000k")
+        self.assertIn("-bufsize", args)
+        self.assertEqual(args[args.index("-bufsize") + 1], "16000k")
+
+        mf = EncoderProfile(
+            codec="h264_mf",
+            display_name="Win MF",
+            is_hardware=True,
+            extra_args=("-rate_control", "cbr"),
+        )
+        mf_args = build_video_encode_args(mf, "6M")
+        self.assertIn("-b:v", mf_args)
+        self.assertNotIn("-maxrate", mf_args)
+
+        proc = ColorMatrixProcessor(encoder_profile=CPU_FAST_PROFILE)
+        unit = MatrixTaskUnit(
+            source_path=Path("dummy.mp4"),
+            output_path=Path("out.mp4"),
+            color="red",
+            strength=0.6,
+            layout="landscape",
+            add_badge=False,
+            badge_text="",
+            video_bitrate="10M",
+        )
+        cmd, eff_br = proc.build_ffmpeg_command(unit)
+        self.assertEqual(eff_br, "10000k")
+        self.assertIn("-b:v", cmd)
+        self.assertEqual(cmd[cmd.index("-b:v") + 1], "10000k")
+        self.assertIn("-movflags", cmd)
+
+    def test_color_matrix_bitrate_preference_persistence(self):
+        from app.core.user_preferences import UserPreferencesStore
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            store = UserPreferencesStore(Path(tmp_dir) / "prefs.json")
+            defaults = store.get_color_matrix_prefs()
+            self.assertEqual(defaults["video_bitrate_mode"], "6M")
+
+            store.save_color_matrix_prefs({
+                "video_bitrate_mode": "custom",
+                "custom_bitrate_mbps": 12.5,
+                "video_speed": 1.1,
+                "audio_pitch_shift": True,
+            })
+            reloaded = UserPreferencesStore(Path(tmp_dir) / "prefs.json").get_color_matrix_prefs()
+            self.assertEqual(reloaded["video_bitrate_mode"], "custom")
+            self.assertEqual(reloaded["custom_bitrate_mbps"], 12.5)
+            self.assertEqual(reloaded["video_speed"], 1.1)
+            self.assertTrue(reloaded["audio_pitch_shift"])
+
+    def test_speed_filters_and_command(self):
+        from app.core.color_matrix_processor import (
+            ColorMatrixProcessor,
+            build_video_speed_filter,
+            build_audio_speed_filter,
+        )
+        from app.core.hw_encoder import CPU_FAST_PROFILE
+
+        self.assertEqual(build_video_speed_filter(1.0), "")
+        self.assertEqual(build_audio_speed_filter(1.0), "")
+
+        self.assertEqual(build_video_speed_filter(1.1), "setpts=PTS/1.1000,fps=30")
+        self.assertEqual(build_audio_speed_filter(1.1, pitch_shift=False), "atempo=1.1000")
+        self.assertEqual(build_audio_speed_filter(3.0, pitch_shift=False), "atempo=2.0000,atempo=1.5000")
+        self.assertIn("asetrate=48510", build_audio_speed_filter(1.1, pitch_shift=True))
+
+        proc = ColorMatrixProcessor(encoder_profile=CPU_FAST_PROFILE)
+        unit_normal = MatrixTaskUnit(
+            source_path=Path("dummy.mp4"),
+            output_path=Path("out.mp4"),
+            color="red",
+            strength=0.6,
+            layout="landscape",
+            add_badge=False,
+            badge_text="",
+            speed=1.0,
+        )
+        cmd_norm, _ = proc.build_ffmpeg_command(unit_normal)
+        self.assertIn("copy", cmd_norm)
+        self.assertNotIn("-af", cmd_norm)
+
+        unit_fast = MatrixTaskUnit(
+            source_path=Path("dummy.mp4"),
+            output_path=Path("out_fast.mp4"),
+            color="red",
+            strength=0.6,
+            layout="landscape",
+            add_badge=False,
+            badge_text="",
+            speed=1.1,
+            audio_pitch_shift=False,
+        )
+        cmd_fast, _ = proc.build_ffmpeg_command(unit_fast)
+        self.assertIn("-af", cmd_fast)
+        self.assertEqual(cmd_fast[cmd_fast.index("-af") + 1], "atempo=1.1000")
+        self.assertIn("aac", cmd_fast)
+        vf_idx = cmd_fast.index("-vf") + 1
+        self.assertIn("setpts=PTS/1.1000", cmd_fast[vf_idx])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -55,42 +55,45 @@ class TimelineTrackWidget(QWidget):
         w = self.width()
         h = self.height()
 
-        # Background
-        painter.fillRect(0, 0, w, h, QColor("#0b0d13"))
+        # Background (Light Bento track rail)
+        painter.setBrush(QBrush(QColor("#F1F3F7")))
+        painter.setPen(QPen(QColor("#E2E6EE"), 1))
+        painter.drawRoundedRect(QRectF(0.5, 0.5, w - 1, h - 1), 8, 8)
 
         if not self.project or not self.project.video_track:
-            painter.setPen(QColor("#475569"))
+            painter.setPen(QColor("#9CA3AF"))
             painter.setFont(QFont("Microsoft YaHei", 9))
             painter.drawText(self.rect(), Qt.AlignCenter, "暂无时间轴片段")
             return
 
         total_dur = max(0.1, self.project.assets.audio_duration)
         colors = [
-            QColor("#1e3a8a"),  # Deep blue
-            QColor("#1e293b"),  # Slate dark
-            QColor("#0369a1"),  # Sky dark
-            QColor("#312e81"),  # Indigo dark
-            QColor("#134e4a"),  # Teal dark
+            QColor("#007AFF"),  # Royal blue
+            QColor("#3B82F6"),  # Bright blue
+            QColor("#0EA5E9"),  # Sky blue
+            QColor("#6366F1"),  # Indigo
+            QColor("#14B8A6"),  # Teal
         ]
 
         curr_x = 0.0
         font = QFont("Microsoft YaHei", 8)
+        font.setBold(True)
         painter.setFont(font)
 
         # Draw segment blocks
         for idx, seg in enumerate(self.project.video_track):
             seg_w = (seg.duration / total_dur) * w
-            rect = QRectF(curr_x, 2, seg_w, h - 4)
+            rect = QRectF(curr_x + 1, 4, max(2.0, seg_w - 2), h - 8)
 
             # Fill block
             c = colors[idx % len(colors)]
             painter.setBrush(QBrush(c))
-            painter.setPen(QPen(QColor("#334155"), 1))
-            painter.drawRoundedRect(rect, 4, 4)
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(rect, 6, 6)
 
             # Draw block label if wide enough
             if seg_w > 45:
-                painter.setPen(QColor("#f8fafc"))
+                painter.setPen(QColor("#FFFFFF"))
                 txt = f"#{idx+1:02d} ({seg.duration:.1f}s)"
                 painter.drawText(rect, Qt.AlignCenter, txt)
 
